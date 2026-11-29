@@ -516,11 +516,14 @@ export class InventoryReplenishmentComponent implements OnInit, OnDestroy {
         this.activeTab.set('assess');
 
         const rows: ReplenishmentLineRow[] = (res.lines || []).map(line => {
-          const defaultOrderQty = line.shortageQuantity > 0 ? line.shortageQuantity : 0;
+          const targetQty = line.additionalPrRequiredQuantity !== undefined
+            ? line.additionalPrRequiredQuantity
+            : (line.shortageQuantity > 0 ? line.shortageQuantity : 0);
+          const defaultOrderQty = targetQty > 0 ? targetQty : 0;
           const unitPrice = line.estimatedUnitPrice || 0;
           return {
             ...line,
-            selected: line.hasShortage,
+            selected: targetQty > 0,
             orderQuantity: defaultOrderQty,
             lineTotal: Math.round(defaultOrderQty * unitPrice * 100) / 100
           };
@@ -569,55 +572,39 @@ export class InventoryReplenishmentComponent implements OnInit, OnDestroy {
     this.error.set(null);
     this.createdRequisition.set(null);
 
-    // Assess demand against warehouse inventory rules
-    this.masterDataService.getProducts().subscribe({
-      next: prods => {
-        const activeProds = (prods || []).filter(p => p.isActive !== false && p.isStockTracked !== false);
-        if (activeProds.length === 0) {
-          this.isAssessing.set(false);
-          this.lineRows.set([]);
-          return;
-        }
+    // Assess actual Confirmed Sales Order demand for the selected warehouse
+    const assessReq: ReplenishmentAssessmentRequest = {
+      warehouseId: whId,
+      method: ReplenishmentAssessmentMethod.ConfirmedSalesOrder,
+      items: []
+    };
 
-        const assessReq: ReplenishmentAssessmentRequest = {
-          warehouseId: whId,
-          items: activeProds.map(p => ({
-            productId: p.productId,
-            requiredQuantity: 10,
-            unitOfMeasureId: p.unitOfMeasureId,
-            remarks: `Facility threshold evaluation for ${p.productCode}`
-          }))
-        };
+    this.inventoryService.assessReplenishment(comp.id, branch.id, assessReq).subscribe({
+      next: res => {
+        this.isAssessing.set(false);
+        this.assessmentResult.set(res);
+        this.activeTab.set('assess');
 
-        this.inventoryService.assessReplenishment(comp.id, branch.id, assessReq).subscribe({
-          next: res => {
-            this.isAssessing.set(false);
-            this.assessmentResult.set(res);
-            this.activeTab.set('assess');
-
-            const rows: ReplenishmentLineRow[] = (res.lines || []).map(line => {
-              const defaultOrderQty = line.shortageQuantity > 0 ? line.shortageQuantity : 0;
-              const unitPrice = line.estimatedUnitPrice || 0;
-              return {
-                ...line,
-                selected: line.hasShortage,
-                orderQuantity: defaultOrderQty,
-                lineTotal: Math.round(defaultOrderQty * unitPrice * 100) / 100
-              };
-            });
-
-            this.lineRows.set(rows);
-            this.loadHistory();
-          },
-          error: err => {
-            this.isAssessing.set(false);
-            this.handleHttpError(err, 'Stock Assessment Failed');
-          }
+        const rows: ReplenishmentLineRow[] = (res.lines || []).map(line => {
+          const targetQty = line.additionalPrRequiredQuantity !== undefined
+            ? line.additionalPrRequiredQuantity
+            : (line.shortageQuantity > 0 ? line.shortageQuantity : 0);
+          const defaultOrderQty = targetQty > 0 ? targetQty : 0;
+          const unitPrice = line.estimatedUnitPrice || 0;
+          return {
+            ...line,
+            selected: targetQty > 0,
+            orderQuantity: defaultOrderQty,
+            lineTotal: Math.round(defaultOrderQty * unitPrice * 100) / 100
+          };
         });
+
+        this.lineRows.set(rows);
+        this.loadHistory();
       },
       error: err => {
         this.isAssessing.set(false);
-        this.handleHttpError(err, 'Product Loading Failed');
+        this.handleHttpError(err, 'Stock Assessment Failed');
       }
     });
   }

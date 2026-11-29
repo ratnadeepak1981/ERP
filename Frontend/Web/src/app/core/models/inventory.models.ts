@@ -589,6 +589,13 @@ export interface ReplenishmentLineAssessmentDto {
   unitOfMeasureId?: string | null;
   unitOfMeasure: string;
   estimatedUnitPrice?: number | null;
+  confirmedSoQuantity?: number;
+  dispatchedQuantity?: number;
+  pendingPrQuantity?: number;
+  additionalPrRequiredQuantity?: number;
+  hasPendingPr?: boolean;
+  pendingPrId?: string | null;
+  pendingPrNumber?: string | null;
 }
 
 export interface ReplenishmentAssessmentResult {

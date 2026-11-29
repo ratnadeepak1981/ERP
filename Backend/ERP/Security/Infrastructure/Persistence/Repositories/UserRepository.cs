@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Security.Core.Models;
 using Security.Interfaces;
 
@@ -42,16 +42,30 @@ public class UserRepository : IUserRepository
                 x.Email == email);
     }
 
-    public Task<List<string>> GetRolesAsync(
+    public async Task<List<string>> GetRolesAsync(
         Guid userId)
     {
-        return _context.UserRoles
+        var roles = await _context.UserRoles
             .Where(x => x.UserId == userId)
             .Include(x => x.Role)
             .Where(x => x.Role.IsActive)
-            .Select(x => x.Role.Name)
-            .Distinct()
+            .Select(x => new { x.Role.Name, x.Role.TemplateKey })
             .ToListAsync();
+
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in roles)
+        {
+            if (!string.IsNullOrWhiteSpace(r.Name))
+            {
+                result.Add(r.Name);
+            }
+            if (!string.IsNullOrWhiteSpace(r.TemplateKey))
+            {
+                result.Add(r.TemplateKey);
+            }
+        }
+
+        return result.ToList();
     }
 
     public Task<List<string>> GetPermissionsAsync(

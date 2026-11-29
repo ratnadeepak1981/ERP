@@ -115,16 +115,39 @@ $$\text{StockPosition} = \text{NetAvailableStock}$$
 The engine supports four independently selectable calculation methods via `ReplenishmentAssessmentRequest.Method`:
 
 #### Method 1 — Confirmed Sales Order Shortage (`ConfirmedSalesOrder`)
-Calculates replenishment demand strictly from eligible confirmed Sales Orders.
+Calculates replenishment demand strictly from eligible confirmed Sales Orders using the simplified replenishment calculation.
 - **Eligibility**: Only orders with `Status == SalesOrderStatus.Confirmed`, `IsActive == true`, `TenantId == tenantId`, and `CompanyId == companyId` (and matching `BranchId` if the target warehouse is branch-scoped).
 - **Exclusions**: Orders in `Draft`, `Submitted`, `Cancelled`, `Rejected`, or `Fulfilled` status do **not** contribute to demand.
 - **Dispatched Deduction**: Dispatched or delivered shipment items (`SalesShipmentStatus.Dispatched` or `Delivered`) against the order lines are deducted:
-  $$\text{OutstandingDemand} = \max(0, \text{item.Quantity} - \text{DispatchedQuantity})$$
-- **Formula**:
-  $$\text{ShortageQuantity} = \max(0, \text{OutstandingDemand} - \text{NetAvailableStock})$$
-  $$\text{HasShortage} = \text{ShortageQuantity} > 0$$
+  $$\text{OutstandingDemand} = \max(0, \text{ConfirmedSalesOrderQuantity} - \text{DispatchedQuantity})$$
+- **Simplified Shortage Formula**:
+  $$\text{ShortageQuantity} = \max(0, \text{OutstandingDemand} - \text{TotalOnHand})$$
+  - Uses total physical on-hand stock from the selected warehouse (`QuantityOnHand`).
+  - Does NOT calculate or deduct expired stock separately (`ExpiredQuantity = 0`).
+  - Ignores allocated, reserved, and quarantine quantities (`QuantityAllocated = 0`, `QuantityQuarantine = 0`).
+  - Does NOT calculate or include pending PO or GRN quantities (`QuantityOnOrder = 0`).
+  - Does NOT introduce UOM conversion (assumes matching base UOM).
+  - Sets $\text{NetAvailableStock} = \text{TotalOnHand}$.
+- **Pending PR Handling & Additional PR Calculation**:
+  - `PendingPrQuantity` represents active, non-cancelled Purchase Requisitions (`PurchaseRequisitionStatus.Draft`, `Submitted`, `Approved`) linked to the assessed Sales Order.
+  - Cancelled PRs (`PurchaseRequisitionStatus.Cancelled`) are strictly excluded.
+  - `PendingPrQuantity` is displayed separately and does NOT reduce `ShortageQuantity`.
+  - `AdditionalPrRequiredQuantity` is calculated as:
+    $$\text{AdditionalPrRequiredQuantity} = \max(0, \text{ShortageQuantity} - \text{PendingPrQuantity})$$
+  - When creating a new Draft PR for Sales Order replenishment, `AdditionalPrRequiredQuantity` is used for line sizing. If `AdditionalPrRequiredQuantity == 0`, no duplicate PR is created.
 - **Trigger**: Replenishment is triggered whenever `ShortageQuantity > 0`.
 - **Targeting**: Evaluates a specific Sales Order via `request.SalesOrderId`, or all active Confirmed Sales Orders in scope.
+
+##### Calculation & Draft PR Sizing Examples
+
+| Confirmed SO Qty | Dispatched Qty | Total On-Hand | Shortage | Pending PR Qty | Additional PR Required | Action / PR Created Qty |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 500 | 0 | 100 | **400** | 0 | **400** | Create Draft PR for 400 |
+| 500 | 0 | 100 | **400** | 200 | **200** | Create Draft PR for 200 |
+| 500 | 0 | 100 | **400** | 400 | **0** | Do not create another PR (0 items) |
+| 500 | 0 | 100 | **400** | 500 | **0** | Do not create another PR (0 items) |
+| 500 | 0 | 100 | **400** | 400 (Cancelled) | **400** | Create Draft PR for 400 (Cancelled excluded) |
+| 100 | 20 | 30 | **50** | 0 | **50** | Create Draft PR for 50 |
 
 #### Method 2 — Reorder Level (`ReorderLevel`)
 Evaluates warehouse-specific or product default planning settings to trigger replenishment when stock drops to or below the reorder threshold.

@@ -290,7 +290,7 @@ export class TenantLayoutComponent implements OnInit {
       salesChildren.push(
         { label: 'Sales Orders', icon: 'pi pi-shopping-bag', route: '/app/sales/orders' },
         { label: 'Dispatch Notes', icon: 'pi pi-send', route: '/app/sales/dispatches' },
-        { label: 'Sales Invoices', icon: 'pi pi-file-invoice', route: '/app/sales/invoices' }
+        { label: 'Sales Invoices', icon: 'pi pi-receipt', route: '/app/sales/invoices' }
       );
 
       items.push({

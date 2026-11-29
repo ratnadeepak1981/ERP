@@ -9,7 +9,8 @@ import { of, throwError } from 'rxjs';
 import { Router } from '@angular/router';
 import {
   ReplenishmentAssessmentResult,
-  DraftPurchaseRequisitionResult
+  DraftPurchaseRequisitionResult,
+  ReplenishmentAssessmentMethod
 } from '../../../../../core/models/inventory.models';
 
 describe('InventoryReplenishmentComponent', () => {
@@ -192,10 +193,18 @@ describe('InventoryReplenishmentComponent', () => {
     expect(component.selectedWarehouseId()).toBe('wh-1');
   });
 
-  it('should run stock assessment with indeterminate progress and populate lines', () => {
+  it('should run stock assessment with indeterminate progress and populate lines without artificial quantity', () => {
     component.runAssessment();
 
-    expect(mockInventoryService.assessReplenishment).toHaveBeenCalled();
+    expect(mockInventoryService.assessReplenishment).toHaveBeenCalledWith(
+      'comp-1',
+      'branch-1',
+      expect.objectContaining({
+        warehouseId: 'wh-1',
+        method: ReplenishmentAssessmentMethod.ConfirmedSalesOrder,
+        items: []
+      })
+    );
     expect(component.assessmentResult()).toEqual(mockAssessment);
     expect(component.lineRows().length).toBe(1);
     expect(component.lineRows()[0].shortageQuantity).toBe(17);

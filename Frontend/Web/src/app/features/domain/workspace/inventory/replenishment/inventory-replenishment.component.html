@@ -478,6 +478,8 @@
                     <th class="num-col">Approved PO Supply</th>
                     <th class="num-col">Net Available</th>
                     <th class="num-col highlight-col">Shortage</th>
+                    <th class="num-col">Pending PR</th>
+                    <th class="num-col">Additional PR</th>
                     <th class="num-col input-col">Requisition Qty</th>
                     <th class="num-col">Est. Unit Price</th>
                     <th class="num-col">Est. Total</th>
@@ -520,6 +522,18 @@
                       </td>
                       <td class="num-col highlight-col" [class.val-shortage]="row.shortageQuantity > 0">
                         {{ row.shortageQuantity | number:'1.2-2' }}
+                      </td>
+                      <td class="num-col">
+                        @if ((row.pendingPrQuantity || 0) > 0) {
+                          <span class="badge-pending-pr" [title]="'Covered by PR ' + (row.pendingPrNumber || '')">
+                            {{ row.pendingPrQuantity | number:'1.2-2' }}
+                          </span>
+                        } @else {
+                          <span class="zero-dim">0.00</span>
+                        }
+                      </td>
+                      <td class="num-col font-bold" [class.val-shortage]="(row.additionalPrRequiredQuantity || 0) > 0">
+                        {{ (row.additionalPrRequiredQuantity !== undefined ? row.additionalPrRequiredQuantity : row.shortageQuantity) | number:'1.2-2' }}
                       </td>
                       <td class="num-col input-col">
                         <input

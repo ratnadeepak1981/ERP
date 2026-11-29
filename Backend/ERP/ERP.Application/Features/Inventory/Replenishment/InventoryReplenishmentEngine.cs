@@ -85,7 +85,8 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
         var method = request.Method ?? ReplenishmentAssessmentMethod.Manual;
 
         List<Guid> targetProductIds = new();
-        Dictionary<Guid, (decimal DemandQty, Guid? UomId)> demandByProduct = new();
+        Dictionary<Guid, (decimal ConfirmedQty, decimal DispatchedQty, decimal DemandQty, Guid? UomId)> demandByProduct = new();
+        List<Guid> relevantSalesOrderIds = new();
 
         if (method == ReplenishmentAssessmentMethod.ConfirmedSalesOrder)
         {
@@ -119,6 +120,8 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
                         $"Sales Order '{so.OrderNumber}' is in status '{so.Status}'. Only Confirmed orders can be assessed for replenishment demand.");
                 }
 
+                relevantSalesOrderIds.Add(so.Id);
+
                 var completedShipmentItems = await _context.SalesShipments
                     .AsNoTracking()
                     .Where(s => s.TenantId == tenantId
@@ -136,16 +139,17 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
                 {
                     dispatchedByLine.TryGetValue(item.Id, out decimal dispatched);
                     decimal remaining = Math.Max(0m, item.Quantity - dispatched);
-                    if (remaining > 0m)
+                    if (demandByProduct.TryGetValue(item.ProductId, out var existing))
                     {
-                        if (demandByProduct.TryGetValue(item.ProductId, out var existing))
-                        {
-                            demandByProduct[item.ProductId] = (existing.DemandQty + remaining, existing.UomId ?? item.UnitOfMeasureId);
-                        }
-                        else
-                        {
-                            demandByProduct[item.ProductId] = (remaining, item.UnitOfMeasureId);
-                        }
+                        demandByProduct[item.ProductId] = (
+                            existing.ConfirmedQty + item.Quantity,
+                            existing.DispatchedQty + dispatched,
+                            existing.DemandQty + remaining,
+                            existing.UomId ?? item.UnitOfMeasureId);
+                    }
+                    else
+                    {
+                        demandByProduct[item.ProductId] = (item.Quantity, dispatched, remaining, item.UnitOfMeasureId);
                     }
                 }
 
@@ -168,6 +172,7 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
 
                 var confirmedOrders = await soQuery.ToListAsync();
                 var confirmedOrderIds = confirmedOrders.Select(o => o.Id).ToList();
+                relevantSalesOrderIds.AddRange(confirmedOrderIds);
 
                 var completedShipmentItems = await _context.SalesShipments
                     .AsNoTracking()
@@ -197,16 +202,17 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
 
                         dispatchedByLine.TryGetValue(item.Id, out decimal dispatched);
                         decimal remaining = Math.Max(0m, item.Quantity - dispatched);
-                        if (remaining > 0m)
+                        if (demandByProduct.TryGetValue(item.ProductId, out var existing))
                         {
-                            if (demandByProduct.TryGetValue(item.ProductId, out var existing))
-                            {
-                                demandByProduct[item.ProductId] = (existing.DemandQty + remaining, existing.UomId ?? item.UnitOfMeasureId);
-                            }
-                            else
-                            {
-                                demandByProduct[item.ProductId] = (remaining, item.UnitOfMeasureId);
-                            }
+                            demandByProduct[item.ProductId] = (
+                                existing.ConfirmedQty + item.Quantity,
+                                existing.DispatchedQty + dispatched,
+                                existing.DemandQty + remaining,
+                                existing.UomId ?? item.UnitOfMeasureId);
+                        }
+                        else
+                        {
+                            demandByProduct[item.ProductId] = (item.Quantity, dispatched, remaining, item.UnitOfMeasureId);
                         }
                     }
                 }
@@ -346,6 +352,57 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
             warehouseSettingsDict = whSettings.ToDictionary(s => s.ProductId);
         }
 
+        // 8. Active Pending Purchase Requisitions for Confirmed Sales Order requirements
+        Dictionary<Guid, (decimal PendingQty, Guid? PrId, string? PrNumber)> pendingPrByProduct = new();
+        if (method == ReplenishmentAssessmentMethod.ConfirmedSalesOrder && relevantSalesOrderIds.Count > 0)
+        {
+            var activePrs = await _context.PurchaseRequisitions
+                .Include(pr => pr.Items)
+                .AsNoTracking()
+                .Where(pr => pr.TenantId == tenantId
+                          && pr.CompanyId == companyId
+                          && pr.IsActive
+                          && pr.Status != PurchaseRequisitionStatus.Cancelled
+                          && pr.Notes != null)
+                .ToListAsync();
+
+            var matchingPrs = new List<PurchaseRequisition>();
+            foreach (var pr in activePrs)
+            {
+                bool matches = false;
+                foreach (var orderId in relevantSalesOrderIds)
+                {
+                    string idStr = orderId.ToString();
+                    string idShort = orderId.ToString("N");
+                    if (pr.Notes != null && (pr.Notes.Contains(idStr, StringComparison.OrdinalIgnoreCase) ||
+                        pr.Notes.Contains(idShort, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        matches = true;
+                        break;
+                    }
+                }
+                if (matches)
+                {
+                    matchingPrs.Add(pr);
+                }
+            }
+
+            foreach (var pr in matchingPrs)
+            {
+                foreach (var prItem in pr.Items)
+                {
+                    if (pendingPrByProduct.TryGetValue(prItem.ProductId, out var existing))
+                    {
+                        pendingPrByProduct[prItem.ProductId] = (existing.PendingQty + prItem.Quantity, existing.PrId, existing.PrNumber);
+                    }
+                    else
+                    {
+                        pendingPrByProduct[prItem.ProductId] = (prItem.Quantity, pr.Id, pr.RequisitionNumber);
+                    }
+                }
+            }
+        }
+
         foreach (var productId in targetProductIds)
         {
             if (!products.TryGetValue(productId, out var product))
@@ -420,18 +477,46 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
             string? calcDetails = null;
             string? warningMessage = null;
             Guid? uomId = product.UnitOfMeasureId;
+            decimal confirmedSoQty = 0m;
+            decimal dispatchedQty = 0m;
+            decimal pendingPrQty = 0m;
+            decimal additionalPrRequired = 0m;
+            Guid? pendingPrId = null;
+            string? pendingPrNumber = null;
 
             switch (method)
             {
                 case ReplenishmentAssessmentMethod.ConfirmedSalesOrder:
                 {
                     demandByProduct.TryGetValue(product.ProductId, out var dem);
+                    confirmedSoQty = dem.ConfirmedQty;
+                    dispatchedQty = dem.DispatchedQty;
                     requiredQty = dem.DemandQty;
                     uomId = dem.UomId ?? product.UnitOfMeasureId;
-                    shortage = Math.Max(0m, requiredQty - netAvailable);
+
+                    pendingPrByProduct.TryGetValue(product.ProductId, out var pend);
+                    pendingPrQty = pend.PendingQty;
+                    pendingPrId = pend.PrId;
+                    pendingPrNumber = pend.PrNumber;
+
+                    // Simplified formula: Shortage = MAX(0, Confirmed SO Quantity - Dispatched Quantity - Total On-Hand)
+                    shortage = Math.Max(0m, (confirmedSoQty - dispatchedQty) - totalOnHand);
                     hasShortage = shortage > 0m;
                     isTriggered = hasShortage;
-                    calcDetails = $"Outstanding Confirmed SO Demand: {requiredQty}, Net Available Stock: {netAvailable}, Shortage: {shortage}.";
+
+                    additionalPrRequired = Math.Max(0m, shortage - pendingPrQty);
+
+                    calcDetails = $"Confirmed SO: {confirmedSoQty}, Dispatched: {dispatchedQty}, Total On-Hand: {totalOnHand}, Calculated Shortage: {shortage}, Existing Pending PR: {pendingPrQty}, Additional PR Required: {additionalPrRequired}.";
+
+                    // For ConfirmedSalesOrder: do not deduct expired, do not deduct allocated/quarantine, do not add PO supply
+                    expiredQuantity = 0m;
+                    eligibleOnHand = totalOnHand;
+                    totalAllocated = 0m;
+                    totalQuarantine = 0m;
+                    uncommittedStock = totalOnHand;
+                    quantityOnOrder = 0m;
+                    netAvailable = totalOnHand;
+                    stockPosition = totalOnHand;
                     break;
                 }
 
@@ -533,6 +618,11 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
                 }
             }
 
+            if (method != ReplenishmentAssessmentMethod.ConfirmedSalesOrder)
+            {
+                additionalPrRequired = shortage;
+            }
+
             result.Lines.Add(new ReplenishmentLineAssessmentDto
             {
                 ProductId = product.ProductId,
@@ -559,7 +649,13 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
                 WarningMessage = warningMessage,
                 UnitOfMeasureId = uomId,
                 UnitOfMeasure = product.UnitOfMeasure,
-                EstimatedUnitPrice = estPrice
+                EstimatedUnitPrice = estPrice,
+                ConfirmedSoQuantity = confirmedSoQty,
+                DispatchedQuantity = dispatchedQty,
+                PendingPrQuantity = pendingPrQty,
+                AdditionalPrRequiredQuantity = additionalPrRequired,
+                PendingPrId = pendingPrId,
+                PendingPrNumber = pendingPrNumber
             });
         }
 
@@ -627,38 +723,29 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
             ? $"[Source:{request.SourceType}:{request.SourceEntityId.Value}]"
             : null;
 
-        // 3. Identify existing active Draft PR for the same replenishment operation
-        // (A cancelled PR must not permanently block a legitimate new replenishment operation)
-        if (idemTag != null || sourceTag != null)
+        // 3. Identify existing active Draft PR for the same idempotency key
+        // Note: For idemKey replays, return the exact existing PR.
+        // For sourceTag without idemKey, we evaluate stock assessment first to see if AdditionalPrRequiredQuantity is needed.
+        if (idemTag != null)
         {
-            var existingQuery = _context.PurchaseRequisitions
+            var existingPr = await _context.PurchaseRequisitions
                 .Include(pr => pr.Items)
                 .AsNoTracking()
                 .Where(pr => pr.TenantId == tenantId
                           && pr.CompanyId == companyId
                           && pr.IsActive
-                          && pr.Status != PurchaseRequisitionStatus.Cancelled);
+                          && pr.Status != PurchaseRequisitionStatus.Cancelled
+                          && pr.Notes != null
+                          && pr.Notes.Contains(idemTag))
+                .OrderByDescending(pr => pr.RequisitionDate)
+                .FirstOrDefaultAsync();
 
-            if (idemTag != null && sourceTag != null)
-            {
-                existingQuery = existingQuery.Where(pr => pr.Notes != null && (pr.Notes.Contains(idemTag) || pr.Notes.Contains(sourceTag)));
-            }
-            else if (idemTag != null)
-            {
-                existingQuery = existingQuery.Where(pr => pr.Notes != null && pr.Notes.Contains(idemTag));
-            }
-            else if (sourceTag != null)
-            {
-                existingQuery = existingQuery.Where(pr => pr.Notes != null && pr.Notes.Contains(sourceTag));
-            }
-
-            var existingPr = await existingQuery.OrderByDescending(pr => pr.RequisitionDate).FirstOrDefaultAsync();
             if (existingPr != null)
             {
                 var replayResult = await MapExistingToResultAsync(
                     existingPr,
                     isReused: true,
-                    message: $"Existing active Purchase Requisition '{existingPr.RequisitionNumber}' retrieved (idempotency key / source replay). Zero stock deducted or allocated.");
+                    message: $"Existing active Purchase Requisition '{existingPr.RequisitionNumber}' retrieved (idempotency key replay). Zero stock deducted or allocated.");
                 await RecordPrCreationAuditAsync(tenantId, companyId, branchId, request, replayResult, actorUserId, actorUserName, null);
                 return replayResult;
             }
@@ -695,10 +782,16 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
             effectiveWarehouseId = companyWh.WarehouseId;
         }
 
-        // 5. Run stock assessment
+        // 5. Run stock assessment using ConfirmedSalesOrder method when source is SalesOrder or SalesShipment
         var assessmentReq = new ReplenishmentAssessmentRequest
         {
             WarehouseId = effectiveWarehouseId,
+            Method = (request.SourceType == ReplenishmentSourceType.SalesOrder || request.SourceType == ReplenishmentSourceType.SalesShipment)
+                ? ReplenishmentAssessmentMethod.ConfirmedSalesOrder
+                : ReplenishmentAssessmentMethod.Manual,
+            SalesOrderId = (request.SourceType == ReplenishmentSourceType.SalesOrder || request.SourceType == ReplenishmentSourceType.SalesShipment)
+                ? request.SourceEntityId
+                : null,
             Items = request.Items.Select(i => new ReplenishmentItemDemandDto
             {
                 ProductId = i.ProductId,
@@ -710,7 +803,7 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
 
         var assessment = await AssessStockAsync(tenantId, companyId, branchId, assessmentReq);
 
-        // 6. Build PR lines from shortages or explicit requested quantities
+        // 6. Build PR lines from additional PR required quantities or explicit requested quantities
         var prItems = new List<CreatePurchaseRequisitionItemRequest>();
         var lineResults = new List<DraftPrLineResultDto>();
 
@@ -726,7 +819,10 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
             }
             else
             {
-                orderQty = assessedLine.ShortageQuantity;
+                // When assessed using ConfirmedSalesOrder, use AdditionalPrRequiredQuantity
+                orderQty = assessmentReq.Method == ReplenishmentAssessmentMethod.ConfirmedSalesOrder
+                    ? assessedLine.AdditionalPrRequiredQuantity
+                    : assessedLine.ShortageQuantity;
             }
 
             if (orderQty <= 0)
@@ -764,10 +860,36 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
 
         if (prItems.Count == 0)
         {
+            // If an active PR exists for this source requirement, return it so the caller can view the pending PR
+            if (sourceTag != null)
+            {
+                var existingPr = await _context.PurchaseRequisitions
+                    .Include(pr => pr.Items)
+                    .AsNoTracking()
+                    .Where(pr => pr.TenantId == tenantId
+                              && pr.CompanyId == companyId
+                              && pr.IsActive
+                              && pr.Status != PurchaseRequisitionStatus.Cancelled
+                              && pr.Notes != null
+                              && pr.Notes.Contains(sourceTag))
+                    .OrderByDescending(pr => pr.RequisitionDate)
+                    .FirstOrDefaultAsync();
+
+                if (existingPr != null)
+                {
+                    var existingResult = await MapExistingToResultAsync(
+                        existingPr,
+                        isReused: true,
+                        message: $"Existing active Purchase Requisition '{existingPr.RequisitionNumber}' already covers the replenishment requirement. Zero stock deducted or allocated.");
+                    await RecordPrCreationAuditAsync(tenantId, companyId, branchId, request, existingResult, actorUserId, actorUserName, null);
+                    return existingResult;
+                }
+            }
+
             var noPrResult = new DraftPurchaseRequisitionResult
             {
                 Status = "None",
-                Message = $"No replenishment purchase requisition created. All items have sufficient available stock at warehouse '{assessment.WarehouseName}'."
+                Message = $"No replenishment purchase requisition created. All items have sufficient available stock or pending requisitions at warehouse '{assessment.WarehouseName}'."
             };
             await RecordPrCreationAuditAsync(tenantId, companyId, branchId, request, noPrResult, actorUserId, actorUserName, null);
             return noPrResult;
@@ -789,17 +911,17 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
         else if (sourceTag != null)
         {
             string shortId = request.SourceEntityId!.Value.ToString("N")[..8].ToUpperInvariant();
-            int cancelledCount = await _context.PurchaseRequisitions
-                .CountAsync(pr => pr.TenantId == tenantId && pr.CompanyId == companyId && pr.Notes != null && pr.Notes.Contains(sourceTag) && pr.Status == PurchaseRequisitionStatus.Cancelled);
-            reqNumber = cancelledCount == 0 ? $"PR-REPL-{shortId}".ToUpperInvariant() : $"PR-REPL-{shortId}-A{cancelledCount + 1}".ToUpperInvariant();
+            int existingCount = await _context.PurchaseRequisitions
+                .CountAsync(pr => pr.TenantId == tenantId && pr.CompanyId == companyId && pr.Notes != null && pr.Notes.Contains(sourceTag));
+            reqNumber = existingCount == 0 ? $"PR-REPL-{shortId}".ToUpperInvariant() : $"PR-REPL-{shortId}-P{existingCount + 1}".ToUpperInvariant();
         }
         else
         {
             reqNumber = $"PR-REPL-{Guid.NewGuid():N}"[..14].ToUpperInvariant();
         }
 
-        // 8. Re-check right before insert in case a concurrent request committed an active PR during stock assessment
-        if (idemTag != null || sourceTag != null)
+        // 8. Re-check right before insert in case a concurrent request committed an active PR with the same idemTag
+        if (idemTag != null)
         {
             var activeWinner = await _context.PurchaseRequisitions
                 .Include(pr => pr.Items)
@@ -808,8 +930,8 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
                                         && pr.CompanyId == companyId
                                         && pr.IsActive
                                         && pr.Status != PurchaseRequisitionStatus.Cancelled
-                                        && ((idemTag != null && pr.Notes != null && pr.Notes.Contains(idemTag))
-                                            || (sourceTag != null && pr.Notes != null && pr.Notes.Contains(sourceTag))));
+                                        && pr.Notes != null
+                                        && pr.Notes.Contains(idemTag));
 
             if (activeWinner != null)
             {

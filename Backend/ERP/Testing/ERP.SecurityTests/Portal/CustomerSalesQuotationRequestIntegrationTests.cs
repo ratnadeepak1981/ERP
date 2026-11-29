@@ -493,4 +493,104 @@ public class CustomerSalesQuotationRequestIntegrationTests : IClassFixture<TestS
         Assert.NotEmpty(list);
         Assert.All(list, q => Assert.Equal(customerId, q.CustomerId));
     }
+
+    private System.Net.Http.HttpClient CreateUnifiedClient(
+        Guid userId,
+        string username,
+        Guid tenantId,
+        IEnumerable<string> roles,
+        IEnumerable<string> permissions)
+    {
+        using var scope = _fixture.Services.CreateScope();
+        var tokenService = scope.ServiceProvider.GetRequiredService<ITokenService>();
+
+        string token = tokenService.GenerateAccessToken(
+            userId,
+            username,
+            tenantId,
+            roles,
+            permissions);
+
+        var client = _fixture.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", token);
+
+        return client;
+    }
+
+    [Fact]
+    public async Task SubmitQuotationRequest_UnifiedLoginWithCustomerCompanyAdministratorRoleName_Succeeds()
+    {
+        var customerId = Guid.NewGuid();
+        var contactId = Guid.NewGuid();
+        var userId = contactId;
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var productId = TestConstants.ProductAlphaId;
+        var email = $"smith_{Guid.NewGuid():N}@acme.lk";
+
+        using (var scope = _fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DomainDbContext>();
+
+            var customer = Customer.Create(
+                tenantId,
+                $"CUST-{Guid.NewGuid():N}"[..12],
+                "Acme Corp",
+                "USD",
+                "Alex",
+                "Smith",
+                email,
+                "+9411223344",
+                customerId: customerId);
+            db.Customers.Add(customer);
+
+            var contact = Contact.Create(
+                tenantId,
+                "Alex Smith",
+                jobTitle: "Director",
+                email: email,
+                contactId: contactId);
+            db.Contacts.Add(contact);
+
+            var contactTypeId = await GetOrCreateContactTypeIdAsync(db, tenantId);
+            var customerContact = CustomerContact.Create(
+                tenantId,
+                customerId,
+                contactId,
+                contactTypeId,
+                isPrimary: true);
+            db.CustomerContacts.Add(customerContact);
+
+            await db.SaveChangesAsync();
+        }
+
+        // Token issued by unified login: No portal_type claim, no customer_id claim, role name "Customer Company Administrator"
+        var client = CreateUnifiedClient(
+            userId,
+            email,
+            tenantId,
+            new[] { "Customer Company Administrator" },
+            new[] { "PORTAL.QUOTATION.REQUEST", "PORTAL.PROFILE.VIEW" });
+
+        var requestPayload = new CreateCustomerQuotationRequest
+        {
+            RequiredDeliveryDate = DateTime.UtcNow.AddDays(14),
+            Currency = "USD",
+            CustomerReference = "RFQ-UNIFIED-01",
+            Items = new List<CreateSalesQuotationItemRequest>
+            {
+                new() { ProductId = productId, Quantity = 5, UnitPrice = 120.00m }
+            }
+        };
+
+        var response = await client.PostAsJsonAsync(
+            $"/api/portal/customer/quotations/request?companyId={companyId}",
+            requestPayload);
+
+        var content = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, $"Request failed with status {response.StatusCode} and body {content}");
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+    }
 }
+
