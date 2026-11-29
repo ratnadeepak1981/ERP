@@ -167,6 +167,7 @@ public static class TenantAdminRolePermissionSeed
             "BATCH.EDIT",
 
             "INVENTORY.VIEW",
+            "INVENTORY.REPLENISH.CREATE",
             "STOCK_RECEIPT.POST",
             "STOCK_ISSUE.POST",
             "PUTAWAY.POST",
