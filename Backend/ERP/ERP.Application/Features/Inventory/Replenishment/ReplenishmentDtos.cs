@@ -137,3 +137,55 @@ public class DraftPurchaseRequisitionResult
     public bool IsReused { get; set; }
     public string Message { get; set; } = string.Empty;
 }
+
+public class ReplenishmentRequirementDto
+{
+    public Guid RequirementId { get; set; }
+    public string RequirementReference { get; set; } = string.Empty;
+    public Guid WarehouseId { get; set; }
+    public string WarehouseCode { get; set; } = string.Empty;
+    public string WarehouseName { get; set; } = string.Empty;
+    public ReplenishmentAssessmentMethod AssessmentMethod { get; set; }
+    public string AssessmentMethodName { get; set; } = string.Empty;
+    public ReplenishmentSourceType SourceType { get; set; }
+    public Guid? SourceEntityId { get; set; }
+    public string? SourceReference { get; set; }
+    public string ProductSummary { get; set; } = string.Empty;
+    public int ProductCount { get; set; }
+    public decimal TotalDemandQuantity { get; set; }
+    public DateTime? TargetDate { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public string Status { get; set; } = "Pending Assessment";
+    public bool CanRunAssessment { get; set; } = true;
+}
+
+public class ReplenishmentExecutionHistoryDto
+{
+    public Guid RunId { get; set; }
+    public string RunReference { get; set; } = string.Empty;
+    public DateTime ExecutedAt { get; set; }
+    public Guid? ExecutedByUserId { get; set; }
+    public string ExecutedByUserName { get; set; } = string.Empty;
+    public Guid WarehouseId { get; set; }
+    public string WarehouseCode { get; set; } = string.Empty;
+    public string WarehouseName { get; set; } = string.Empty;
+    public ReplenishmentAssessmentMethod? AssessmentMethod { get; set; }
+    public string AssessmentMethodName { get; set; } = string.Empty;
+    public string AssessmentOutcome { get; set; } = "Shortage Detected";
+    public int TotalProductsAssessed { get; set; }
+    public int ShortageLinesCount { get; set; }
+    public bool HasAnyShortage { get; set; }
+    public string DraftPrOutcome { get; set; } = "No PR Needed";
+    public Guid? PurchaseRequisitionId { get; set; }
+    public string? PurchaseRequisitionNumber { get; set; }
+    public decimal? TotalRequisitionAmount { get; set; }
+    public string? Comments { get; set; }
+    public string? FailureReason { get; set; }
+}
+
+public class ReplenishmentExecutionHistoryDetailDto : ReplenishmentExecutionHistoryDto
+{
+    public List<ReplenishmentLineAssessmentDto> Lines { get; set; } = new();
+    public List<DraftPrLineResultDto> CreatedPrLines { get; set; } = new();
+}
+

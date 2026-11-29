@@ -77,34 +77,90 @@ Company boundaries are now strictly defended.
 
 ---
 
-## 3. Stock Availability and Shortage Calculation Formula
+## 3. Stock Availability and Four Independent Assessment Calculation Methods
 
-The engine calculates net availability and line shortages using the following mathematical model:
+The engine supports four independently selectable assessment calculation methods alongside manual item demand. All methods share a consistent definition of **Stock Position** and **Net Available Stock**.
 
-### Step 1: Eligible On-Hand Stock
-Physical stock on hand from `InventoryBalance.QuantityOnHand`, adjusted for batch tracking:
+### 3.1 Stock Availability Calculation Model
+
+The engine calculates net availability using the following authoritative mathematical model:
+
+#### Step 1: Eligible On-Hand Stock
+Physical stock on hand from `InventoryBalance.QuantityOnHand`, adjusted for batch tracking and expiry:
 $$\text{EligibleOnHand} = \max(0, \text{QuantityOnHand} - \text{ExpiredBatchQuantity})$$
-Where `ExpiredBatchQuantity` is the sum of quantities in `Batches` where `ExpiryDate <= (AsOfDate ?? UtcNow)`.
+Where `ExpiredBatchQuantity` is the sum of quantities in `Batches` where `ExpiryDate <= (AsOfDate ?? UtcNow).Date`. Batches expiring on or before the effective assessment date are strictly excluded from eligible stock.
 
-### Step 2: Uncommitted Available Stock
+#### Step 2: Uncommitted Available Stock
+Allocations and quarantine holdings are deducted from eligible on-hand stock and clamped at zero:
 $$\text{UncommittedStock} = \max(0, \text{EligibleOnHand} - \text{QuantityAllocated} - \text{QuantityQuarantine})$$
 
-### Step 3: Approved Open PO Supply & Anti-Double-Counting
-To prevent double counting existing open procurement pipeline:
-- Balance on order: `InventoryBalance.QuantityOnOrder`.
+#### Step 3: Approved Open PO Supply & Anti-Double-Counting
+Only active, approved Purchase Orders matching both the caller's tenant and company (and warehouse branch where branch-scoped) contribute to incoming supply:
+- Maintained balance on order: `InventoryBalance.QuantityOnOrder`.
 - Outstanding approved PO lines:
-  $$\text{PoLineOutstanding} = \sum (\text{item.Quantity} - \text{item.QuantityReceived})$$
-  for all active line items in `PurchaseOrders` where `Status == Approved`, `CompanyId == companyId`, and `WarehouseId == warehouseId`.
-- Reconciled PO supply:
+  $$\text{PoLineOutstanding} = \sum (\text{item.Quantity} - \text{item.ReceivedQuantity})$$
+  for all active line items in `PurchaseOrders` where `Status == PurchaseOrderStatus.Approved`, `IsActive == true`, `CompanyId == companyId`, and `TenantId == tenantId`.
+- Anti-Double-Counting Reconciliation:
   $$\text{EffectiveQuantityOnOrder} = \max(\text{QuantityOnOrder}, \text{PoLineOutstanding})$$
 
-### Step 4: Net Available Stock
+#### Step 4: Net Available Stock & Stock Position
 $$\text{NetAvailableStock} = \text{UncommittedStock} + \text{EffectiveQuantityOnOrder}$$
+$$\text{StockPosition} = \text{NetAvailableStock}$$
+*Calculation Consistency Invariant*: `StockPosition` is explicitly defined as `NetAvailableStock` across all planning and threshold calculations.
 
-### Step 5: Line Shortage Quantity
-For each demand line:
+---
+
+### 3.2 Four Independent Assessment Calculation Methods
+
+The engine supports four independently selectable calculation methods via `ReplenishmentAssessmentRequest.Method`:
+
+#### Method 1 — Confirmed Sales Order Shortage (`ConfirmedSalesOrder`)
+Calculates replenishment demand strictly from eligible confirmed Sales Orders.
+- **Eligibility**: Only orders with `Status == SalesOrderStatus.Confirmed`, `IsActive == true`, `TenantId == tenantId`, and `CompanyId == companyId` (and matching `BranchId` if the target warehouse is branch-scoped).
+- **Exclusions**: Orders in `Draft`, `Submitted`, `Cancelled`, `Rejected`, or `Fulfilled` status do **not** contribute to demand.
+- **Dispatched Deduction**: Dispatched or delivered shipment items (`SalesShipmentStatus.Dispatched` or `Delivered`) against the order lines are deducted:
+  $$\text{OutstandingDemand} = \max(0, \text{item.Quantity} - \text{DispatchedQuantity})$$
+- **Formula**:
+  $$\text{ShortageQuantity} = \max(0, \text{OutstandingDemand} - \text{NetAvailableStock})$$
+  $$\text{HasShortage} = \text{ShortageQuantity} > 0$$
+- **Trigger**: Replenishment is triggered whenever `ShortageQuantity > 0`.
+- **Targeting**: Evaluates a specific Sales Order via `request.SalesOrderId`, or all active Confirmed Sales Orders in scope.
+
+#### Method 2 — Reorder Level (`ReorderLevel`)
+Evaluates warehouse-specific or product default planning settings to trigger replenishment when stock drops to or below the reorder threshold.
+- **Trigger Condition**:
+  $$\text{IsTriggered} = \text{StockPosition} \le \text{ReorderLevel}$$
+- **Sizing Policy**:
+  - Reorder Level is a **trigger**, not automatically the purchase quantity.
+  - When triggered:
+    - If $\text{MaxStockQuantity} > 0$: $\text{ReplenishQty} = \max(\text{MaxStockQuantity} - \text{StockPosition}, \text{ReorderQuantity})$.
+    - Else if $\text{ReorderQuantity} > 0$: $\text{ReplenishQty} = \text{ReorderQuantity}$.
+    - Else: $\text{ReplenishQty} = \max(0, \text{ReorderLevel} - \text{StockPosition})$.
+  - When NOT triggered ($\text{StockPosition} > \text{ReorderLevel}$):
+    $$\text{ReplenishQty} = 0, \quad \text{HasShortage} = \text{false}$$
+- **Formula**:
+  $$\text{ShortageQuantity} = \text{ReplenishQty}$$
+
+#### Method 3 — Minimum Stock Level (`MinimumStock`)
+Identifies stock positions that have fallen below the configured minimum stock level and calculates the deficit required to restore the minimum level.
+- **Trigger Condition**:
+  $$\text{IsTriggered} = (\text{MinStockQuantity} > 0) \land (\text{StockPosition} < \text{MinStockQuantity})$$
+- **Deficit Formula**:
+  $$\text{ShortageQuantity} = \begin{cases} \max(0, \text{MinStockQuantity} - \text{StockPosition}) & \text{if } \text{IsTriggered} \\ 0 & \text{otherwise} \end{cases}$$
+- **Required Quantity**: Recorded as `MinStockQuantity`.
+
+#### Method 4 — Maximum Stock Level (`MaximumStock`)
+Calculates the quantity required to replenish the stock position back to the configured maximum stock capacity.
+- **Trigger Condition**:
+  $$\text{IsTriggered} = (\text{MaxStockQuantity} > 0) \land (\text{StockPosition} < \text{MaxStockQuantity})$$
+- **Replenish Formula**:
+  $$\text{ShortageQuantity} = \begin{cases} \max(0, \text{MaxStockQuantity} - \text{StockPosition}) & \text{if } \text{IsTriggered} \\ 0 & \text{otherwise} \end{cases}$$
+- **Required Quantity**: Recorded as `MaxStockQuantity`.
+- **Configuration Validation**: If $\text{MinStockQuantity} > \text{MaxStockQuantity}$, the engine populates `WarningMessage` on the line: `Inconsistent planning configuration: MinStockQuantity is greater than MaxStockQuantity`.
+
+#### Default / Manual Assessment (`Manual`)
+Evaluates explicit required quantities provided in `request.Items`:
 $$\text{ShortageQuantity} = \max(0, \text{RequiredQuantity} - \text{NetAvailableStock})$$
-$$\text{HasShortage} = \text{ShortageQuantity} > 0$$
 
 ---
 
@@ -195,23 +251,46 @@ Phase 2 enhances the user and system lifecycle by exposing active Draft PR statu
 
 ---
 
-## 5. Security and Permission Model
+## 5. Security and Access-Control Policy
 
-### Permission Catalogue Addition
-Added to `Security.Bootstrap.Permissions.PermissionCatalogue`:
-- **Code**: `INVENTORY.REPLENISH.CREATE`
-- **Name**: `Create Inventory Replenishment Draft PR`
-- **Module**: `Inventory`
-- **Category**: `Tenant`
-- **Description**: `Allows assessing inventory shortages and generating draft purchase requisitions.`
+### 5.1 Exact Role-Permission Matrix
 
-### Standard Role Template Alignment (`StandardRoleTemplates.cs`):
-- **`TENANT_ADMIN`**: Automatically inherits `INVENTORY.REPLENISH.CREATE` as a tenant permission.
-- **`INVENTORY_MANAGER`**: Explicitly granted `INVENTORY.REPLENISH.CREATE`.
-- **`INVENTORY_OFFICER`**: Explicitly granted `INVENTORY.REPLENISH.CREATE`.
-- **`PROCUREMENT_MANAGER`**: Granted `INVENTORY.REPLENISH.CREATE` alongside existing PR management permissions.
-- **`PROCUREMENT_OFFICER`**: Granted `INVENTORY.REPLENISH.CREATE` alongside existing PR creation permissions.
-- **`INVENTORY_VIEWER`**: Denied `INVENTORY.REPLENISH.CREATE` (read-only access to `INVENTORY.VIEW` preserved).
+The inventory replenishment engine enforces the following exact access-control matrix across all endpoints and clients:
+
+| Role | View Screen / Data | Run Assessment (`POST /assess`) | Create Draft PR (`POST /draft-purchase-requisition`) |
+| :--- | :--- | :--- | :--- |
+| **Inventory Manager** | Yes | Yes | Yes |
+| **Inventory Staff / Officer** | Yes | Yes | Yes |
+| **Tenant Administrator** | Yes | Yes | Yes |
+| **Sales Staff** | Yes | No (403 Forbidden) | No (403 Forbidden) |
+| **Sales Manager** | Yes | No (403 Forbidden) | No (403 Forbidden) |
+| **Procurement Manager** | Yes (View only) | No (403 Forbidden) | No (403 Forbidden) |
+| **Procurement Officer** | Yes (View only) | No (403 Forbidden) | No (403 Forbidden) |
+| **Other Users with `INVENTORY.VIEW`** | Yes | No (403 Forbidden) | No (403 Forbidden) |
+| **Users without `INVENTORY.VIEW`** | No (403 Forbidden) | No (403 Forbidden) | No (403 Forbidden) |
+
+*Important Policy Rule*: Replenishment execution permissions (`INVENTORY.REPLENISH.CREATE`) are **not** granted to Procurement roles. Procurement roles have view-only access to replenishment shortage data and manage requisitions once submitted into the procurement lifecycle.
+
+### 5.2 Permission Separation & Catalogue
+
+Defined in `Security.Bootstrap.Permissions.PermissionCatalogue`:
+- **`INVENTORY.VIEW`**: Grants read-only visibility into replenishment screens, stock positions, and existing assessments.
+- **`INVENTORY.REPLENISH.CREATE`**: Authoritative execution permission required to run stock shortage assessments and generate Draft Purchase Requisitions.
+
+### 5.3 Backend Enforcement (Mandatory Security Boundary)
+Both replenishment endpoints on `ReplenishmentController` are protected with `[RequirePermission("INVENTORY.REPLENISH.CREATE")]`:
+1. `POST /assess`: Protected with `INVENTORY.REPLENISH.CREATE`. Direct API calls by viewers (e.g., Sales Staff, Sales Managers, Procurement Officers) return `403 Forbidden`.
+2. `POST /draft-purchase-requisition`: Protected with `INVENTORY.REPLENISH.CREATE`. Direct API calls without this permission return `403 Forbidden`.
+3. Organizational scope (`TenantId`, `CompanyId`, `BranchId`) is independently validated via `ValidateScopeAccess(companyId, branchId)` and warehouse company matching.
+
+### 5.4 Frontend Enforcement
+- In `inventory-replenishment.component.ts`:
+  - `canRunAssessment`: Computed signal requiring `INVENTORY.REPLENISH.CREATE` (or platform/tenant admin).
+  - `canCreatePr`: Computed signal requiring `INVENTORY.REPLENISH.CREATE` (or platform/tenant admin).
+  - Client actions guard: `runAssessment()` and `openConfirmDialog()` verify permissions and set an informative error banner if a view-only user attempts execution.
+- In `inventory-replenishment.component.html`:
+  - `Re-Assess` action button is guarded with `@if (canRunAssessment())`.
+  - Filter card action renders disabled with label `Assess Shortages (View Only)` for view-only users.
 
 ---
 
@@ -222,36 +301,43 @@ Route: `api/companies/{companyId:guid}/branches/{branchId:guid}/inventory/replen
 
 #### Endpoint 1: Stock Shortage Assessment
 - **Method**: `POST /assess`
-- **Permission**: `INVENTORY.VIEW`
-- **Request Body**:
+- **Permission**: `[RequirePermission("INVENTORY.REPLENISH.CREATE")]`
+- **Request Body (`ReplenishmentAssessmentRequest`)**:
   ```json
   {
     "warehouseId": "9a9a9a9a-9a9a-9a9a-9a9a-9a9a9a9a9a9a",
     "asOfDate": "2026-11-27T00:00:00Z",
-    "items": [
-      {
-        "productId": "44444444-4444-4444-4444-444444444444",
-        "requiredQuantity": 50.0,
-        "unitOfMeasureId": "33333333-3333-3333-3333-333333333333",
-        "remarks": "Dispatch shortage assessment"
-      }
-    ]
+    "method": 1,
+    "salesOrderId": "77777777-7777-7777-7777-777777777777",
+    "items": []
   }
   ```
-- **Response**: `ApiResponse<ReplenishmentAssessmentResult>` containing breakdown of `quantityOnHand`, `expiredQuantity`, `eligibleOnHandQuantity`, `quantityAllocated`, `quantityQuarantine`, `quantityOnOrder`, `netAvailableStock`, and `shortageQuantity`.
+  *Note*: `method` accepts `0` (Manual), `1` (ConfirmedSalesOrder), `2` (ReorderLevel), `3` (MinimumStock), or `4` (MaximumStock).
+- **Response**: `ApiResponse<ReplenishmentAssessmentResult>` containing:
+  - `warehouseId`, `warehouseCode`, `warehouseName`, `companyId`, `branchId`, `tenantId`, `assessedAt`, `method`
+  - `totalLinesAssessed`, `linesWithShortage`, `hasAnyShortage`
+  - `lines`: Array of `ReplenishmentLineAssessmentDto` with complete breakdown:
+    - `requiredQuantity`, `quantityOnHand`, `expiredQuantity`, `eligibleOnHandQuantity`
+    - `quantityAllocated`, `quantityQuarantine`, `uncommittedStockQuantity`
+    - `quantityOnOrder`, `netAvailableStock`, `stockPosition`
+    - `shortageQuantity`, `hasShortage`, `isTriggered`
+    - `reorderLevel`, `reorderQuantity`, `minStockLevel`, `maxStockLevel`
+    - `calculationDetails`, `warningMessage`
+    - `unitOfMeasureId`, `unitOfMeasure`, `estimatedUnitPrice`
 
 #### Endpoint 2: Draft Purchase Requisition Creation
 - **Method**: `POST /draft-purchase-requisition`
-- **Permission**: `INVENTORY.REPLENISH.CREATE`
-- **Request Body**:
+- **Permission**: `[RequirePermission("INVENTORY.REPLENISH.CREATE")]`
+- **Request Body (`CreateReplenishmentPrRequest`)**:
   ```json
   {
     "warehouseId": "9a9a9a9a-9a9a-9a9a-9a9a-9a9a9a9a9a9a",
-    "sourceType": 2,
+    "sourceType": 1,
     "sourceEntityId": "77777777-7777-7777-7777-777777777777",
     "sourceReference": "SO-2026-0001",
+    "idempotencyKey": "IDEM-SO-2026-0001",
     "requiredDate": "2026-12-05T00:00:00Z",
-    "notes": "Sales Order SO-2026-0001 replenishment requisition.",
+    "notes": "Confirmed Sales Order SO-2026-0001 replenishment requisition.",
     "items": [
       {
         "productId": "44444444-4444-4444-4444-444444444444",
@@ -271,56 +357,135 @@ Route: `api/companies/{companyId:guid}/branches/{branchId:guid}/inventory/replen
       "requisitionId": "f1f1f1f1-f1f1-f1f1-f1f1-f1f1f1f1f1f1",
       "requisitionNumber": "PR-20261127-001",
       "status": "Draft",
-      "lineCount": 1,
-      "message": "Draft purchase requisition 'PR-20261127-001' created successfully with 1 line item(s). Status is Draft. Zero stock allocated."
+      "itemCount": 1,
+      "totalAmount": 5250.00,
+      "isReused": false,
+      "message": "Draft Purchase Requisition 'PR-20261127-001' created successfully for 1 item(s). Zero stock deducted or allocated."
     }
   }
   ```
 
-### Sales Dispatch Integration:
-`SalesShipmentService.CreateReplenishmentPurchaseRequisitionAsync` was refactored to delegate directly to `IInventoryReplenishmentEngine.CreateDraftPurchaseRequisitionAsync`, eliminating duplicated PR generation logic and ensuring unified audit and status semantics.
+---
+
+## 7. Approved Two-List Enhancement: Replenishments to Run & Completed Replenishments
+
+To provide visibility into outstanding replenishment demand and operational traceability, the Inventory Replenishment screen is enhanced with two primary lists modeled directly after the **Sales Order Register** (`sales-order-register.component.ts / .html`).
+
+### 7.1 List 1 — Replenishments to Run (Outstanding Requirements)
+
+#### Purpose & Discovery Rules
+Displays pending replenishment requirements awaiting execution across the active company and branch scope:
+1. **Confirmed Sales Order Demand (Method 1)**: Discovers Confirmed Sales Orders (`Status == Confirmed`) where line items have outstanding unfulfilled demand (`QuantityOrdered > QuantityDispatched`).
+2. **Reorder Level Trigger Scans (Method 2)**: Discovers warehouse-specific inventory policies where the stock position is at or below the configured reorder level.
+3. **Minimum Stock Deficit Scans (Method 3)**: Discovers warehouse positions below the configured minimum safety stock level.
+4. **Maximum Stock Restoration Scans (Method 4)**: Discovers warehouse positions configured for periodic maximum stock replenishment.
+
+#### Table Configuration & Interaction Pattern
+- **Component**: Reuses shared `AppDataTableComponent` with `DataTableColumn<ReplenishmentRequirementDto>`.
+- **Search & Filter Controls**:
+  - Quick Search: Searches by requirement reference, warehouse, or product keywords.
+  - Filter Pills: `All Methods`, `Confirmed Sales Orders`, `Reorder Level`, `Minimum Stock`, `Maximum Stock`.
+- **Columns**:
+  - `requirementReference`: Requirement reference (e.g. Sales Order number `SO-202611-0012` or planning scan identifier `WH-REORDER-01`).
+  - `warehouseName`: Target warehouse facility name and code (`RETAIL-WH1`).
+  - `assessmentMethod`: Method badge (`Confirmed Sales Order`, `Reorder Level`, `Minimum Stock`, `Maximum Stock`).
+  - `productSummary`: Text summary of demand (e.g., `3 item(s) pending fulfillment` or `Catalog replenishment scan`).
+  - `targetDate`: Target / requirement date (formatted via locale).
+  - `status`: Status badge (`Pending Assessment`, `Shortage Identified`).
+- **Actions**:
+  - `Run Replenishment` (primary action, guarded by `canRunAssessment()` / `INVENTORY.REPLENISH.CREATE`). Launches the replenishment assessment and opens the interactive line shortage review grid to create a Draft PR.
+
+### 7.2 List 2 — Completed Replenishments (Execution History)
+
+#### Purpose & Audit Invariants
+- Displays actual historical replenishment execution records only. Never displays unexecuted requirements as completed runs.
+- **Execution Invariants**:
+  - Every assessment execution and re-execution creates a new, immutable history entry. Previous runs are never overwritten.
+  - Assessment success and Draft PR creation success are tracked and recorded independently.
+  - Successful assessments where no shortage exists (adequate stock) are recorded with zero PR created.
+  - Failed assessments and failed Draft PR creation attempts are recorded with their explicit error/failure reasons.
+  - Links to the generated Draft Purchase Requisition in the Procurement module when a PR exists.
+
+#### Table Configuration & Interaction Pattern
+- **Component**: Reuses shared `AppDataTableComponent` with `DataTableColumn<ReplenishmentExecutionHistoryDto>`.
+- **Search & Filter Controls**:
+  - Quick Search: Searches by run reference (`REP-YYYYMMDD-XXXX`), warehouse, PR number, or executing user.
+  - Filter Pills: `All Runs`, `PR Created`, `Stock Adequate`, `Failed`.
+- **Columns**:
+  - `runReference`: Execution reference (e.g., `REP-20261129-0001`).
+  - `executedAt`: Date & time of execution.
+  - `executedByUserName`: Name of user who ran the assessment / created the PR.
+  - `assessmentMethod`: Method badge (`Confirmed Sales Order`, `Reorder Level`, `Min Stock`, `Max Stock`).
+  - `warehouseName`: Facility name and code.
+  - `assessmentOutcome`: Badge (`Shortage Detected`, `Stock Adequate`, `Failed`).
+  - `linesSummary`: Assessed lines count and shortage count (e.g., `15 lines (4 shortages)`).
+  - `draftPrOutcome`: Status badge (`PR Created`, `No PR Needed`, `Skipped`, `Failed`).
+  - `purchaseRequisitionNumber`: Requisition identifier linked when present (`PR-202611-0001`).
+  - `comments`: Comments or failure reason.
+- **Actions**:
+  - `View Details`: Opens execution detail inspection modal showing complete line-by-line metrics.
+  - `Inspect PR`: Directly navigates to the generated Draft PR in Procurement (`/app/procurement/purchase-requisitions`).
+
+### 7.3 Audit Persistence via DomainAuditRecord (Zero-Migration)
+
+To guarantee zero database schema migration risk and conform to the project's non-breaking migration policy, execution history is persisted using the existing `DomainAuditRecord` table in `DomainDbContext`:
+- `EntityName`: `"InventoryReplenishmentRun"`
+- `EntityId`: `RunId.ToString()`
+- `Action`: `"ReplenishmentAssessment"` or `"DraftPrCreation"`
+- `TenantId`: Scope-enforced `authResult.TenantId`
+- `UserId`: Actor user identity
+- `Timestamp`: UTC timestamp of the execution event
+- `NewValues`: Versioned JSON serialization of `ReplenishmentExecutionHistoryDetailDto`, containing:
+  - Header data (run reference, warehouse, method, outcome, user, timestamps, PR details)
+  - Line-level calculation snapshots (physical on-hand, expired, allocated, quarantine, PO supply, net available, shortages, unit prices, totals)
+
+### 7.4 New API Read Endpoints
+
+All endpoints are hosted on `ReplenishmentController` and protected with `[RequirePermission("INVENTORY.VIEW")]`:
+1. `GET /api/companies/{companyId}/branches/{branchId}/inventory/replenishment/requirements`:
+   Returns list of `ReplenishmentRequirementDto`.
+2. `GET /api/companies/{companyId}/branches/{branchId}/inventory/replenishment/history`:
+   Returns list of `ReplenishmentExecutionHistoryDto`.
+3. `GET /api/companies/{companyId}/branches/{branchId}/inventory/replenishment/history/{runId:guid}`:
+   Returns single `ReplenishmentExecutionHistoryDetailDto` for the "View Details" inspection modal.
 
 ---
 
-## 7. Extensibility Provisions for Future Scenarios
+## 8. Extensibility Provisions for Future Scenarios
 
 The shared replenishment engine is explicitly architected to support future scenarios without requiring schema changes or duplicate engines:
 
-### Scenario A — Sales Order Draft Assessment
-- **Workflow**: When a draft corporate Sales Order is created (or converted from quotation), the frontend can call `AssessStockAsync` to verify inventory availability.
-- **Extensibility**: Uses `ReplenishmentSourceType.SalesOrder` with `sourceEntityId = salesOrderId`. If shortages exist, user can invoke `CreateDraftPurchaseRequisitionAsync`.
+### Scenario A — Sales Order Confirmed Shortage Assessment
+- **Workflow**: Automated or on-demand demand calculation directly from Confirmed Sales Orders.
+- **Implementation**: Uses `ReplenishmentAssessmentMethod.ConfirmedSalesOrder` with `ReplenishmentSourceType.SalesOrder`. Evaluates unfulfilled demand against net stock and sizes Draft PR lines.
 
-### Scenario B — Direct Corporate Sales Order Replenishment
-- **Workflow**: Direct Sales Orders created without quotations follow the exact same assessment and Draft PR pipeline as Scenario A.
+### Scenario B — Reorder Level & Min/Max Inventory Planning
+- **Workflow**: Automated or periodic warehouse planning scans.
+- **Implementation**: Uses `ReplenishmentAssessmentMethod.ReorderLevel`, `MinimumStock`, or `MaximumStock` with `ReplenishmentSourceType.InventoryPlanning`. Employs effective warehouse overrides and product defaults.
 
-### Scenario C — Proactive Replenishment Based on Planning Rules
-- **Workflow**: Authorised inventory users evaluate Min/Max, Reorder Level, and Safety Stock rules across products.
-- **Extensibility**: Uses `ReplenishmentSourceType.InventoryPlanning`. The calculated deficit (`MaxStock - NetAvailable`) feeds into `CreateDraftPurchaseRequisitionAsync`.
-
-### Scenario D — Inter-Warehouse Stock Transfer
-- **Workflow**: Searching alternative warehouses within the same authorized company to recommend stock transfers (`TransferableQuantity`).
-- **Extensibility**: The engine contract can be extended with `AssessTransferAvailabilityAsync` and `CreateDraftInventoryTransferAsync`. Transfer receipt posting remains separate from transfer initiation.
-
-### Scenario E — Combined Replenishment
-- **Workflow**: Partial stock transfer from sister warehouse + Draft PR for remaining deficit.
-- **Extensibility**: Combines Scenario D (transfer available portion) and Scenario A/C (Draft PR for remaining balance).
-
-### Scenario F — Sales Dispatch Shortages
+### Scenario C — Sales Dispatch Shortages
 - **Status**: Implemented and live via `SalesShipmentService` delegating to `IInventoryReplenishmentEngine`.
 
 ---
 
-## 8. Verification and Quality Checklist
+## 9. Automated Test Verification Summary
 
-- [x] Shared engine created in `Backend/ERP/ERP.Application/Features/Inventory/Replenishment/`
-- [x] Scoped DI registered in `ServiceRegistration.cs`
-- [x] Cross-company PO supply isolation enforced (`po.CompanyId == companyId`)
-- [x] Expired batch and quarantine exclusion implemented in stock availability calculation
-- [x] Anti-double-counting reconciled between `InventoryBalance.QuantityOnOrder` and open approved PO lines
-- [x] Delegation to `IPurchaseRequisitionService.CreateRequisitionAsync` preserves genuine `PurchaseRequisition` entity and Draft lifecycle
-- [x] Zero stock deduction or allocation invariant enforced
-- [x] Permission `INVENTORY.REPLENISH.CREATE` registered in catalogue and role templates
-- [x] Controller `ReplenishmentController` created with company/branch scope validation
-- [x] Frontend `InventoryService` and `inventory.models.ts` updated with TypeScript DTOs
-- [x] Integration tests created in `InventoryReplenishmentEngineTests.cs`
-- [x] Architecture specification completed
+All 25 automated integration and security tests in `InventoryReplenishmentEngineTests.cs` pass:
+
+- [x] `StockAssessment_AccuratelyCalculatesShortage_ExcludingQuarantineAndExpired`
+- [x] `CrossCompanyOpenPoSupply_IsStrictlyIsolated_AndDoesNotCrossCompanyBoundaries`
+- [x] `CreateDraftPurchaseRequisition_CreatesPersistentDraftPr_WithoutStockDeduction`
+- [x] `Security_MissingReplenishPermission_ReturnsForbidden`
+- [x] `Security_WithReplenishPermission_ReturnsSuccess`
+- [x] `Security_CrossCompanyAccess_IsForbidden`
+- [x] `Security_AssessEndpoint_RequiresReplenishCreatePermission`
+- [x] `Security_RolePermissionMatrix_EnforcesStrictAccessPolicy` (9 test cases covering all roles: Inventory Manager, Inventory Staff, Tenant Admin, Sales Staff, Sales Manager, Procurement Manager, Procurement Officer, Viewer, No Access)
+- [x] `Assessment_Method1_ConfirmedSalesOrder_ShortageCalculatedCorrectly`
+- [x] `Assessment_Method2_ReorderLevel_TriggersAtOrBelowThreshold_AndSizesReplenishment`
+- [x] `Assessment_Method3_MinimumStock_CalculatesDeficitToRestoreMinimum`
+- [x] `Assessment_Method4_MaximumStock_CalculatesQuantityToReachMaximum_AndWarnsOnInconsistentSettings`
+- [x] `CreateDraftPurchaseRequisition_AtomicBatchWithMultipleLines_CreatesSingleDraftPr`
+- [x] `Idempotency_SameKeyReplay_ReturnsExistingActiveDraftPrWithoutDuplicate`
+- [x] `Idempotency_ConcurrentRequests_AtomicConstraintPreventsDuplicate`
+- [x] `Idempotency_CancelledPr_AllowsNewDraftReplenishment`
+- [x] `SalesShipment_GetOrderDispatchAvailability_ReflectsPendingDraftPr_AndExcludesCancelledPr`

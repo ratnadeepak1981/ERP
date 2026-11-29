@@ -32,4 +32,30 @@ public interface IInventoryReplenishmentEngine
         CreateReplenishmentPrRequest request,
         Guid actorUserId,
         string actorUserName);
+
+    /// <summary>
+    /// Retrieves outstanding replenishment requirements awaiting execution across Confirmed Sales Orders
+    /// and warehouse planning stock triggers (Reorder Level, Min Stock, Max Stock).
+    /// </summary>
+    Task<List<ReplenishmentRequirementDto>> GetPendingRequirementsAsync(
+        Guid tenantId,
+        Guid companyId,
+        Guid branchId);
+
+    /// <summary>
+    /// Retrieves the immutable historical replenishment runs and outcomes for the authorized scope.
+    /// </summary>
+    Task<List<ReplenishmentExecutionHistoryDto>> GetExecutionHistoryAsync(
+        Guid tenantId,
+        Guid companyId,
+        Guid branchId);
+
+    /// <summary>
+    /// Retrieves the comprehensive execution history details and line calculation snapshots for a specific run.
+    /// </summary>
+    Task<ReplenishmentExecutionHistoryDetailDto?> GetExecutionDetailAsync(
+        Guid tenantId,
+        Guid companyId,
+        Guid branchId,
+        Guid runId);
 }
