@@ -22,7 +22,7 @@ public sealed record StandardRoleTemplate(
 /// </summary>
 public static class StandardRoleTemplates
 {
-    public const int CurrentVersion = 8;
+    public const int CurrentVersion = 9;
 
     public const string TenantAdminKey = "TENANT_ADMIN";
     public const string TenantAuditorKey = "TENANT_AUDITOR";
@@ -290,7 +290,7 @@ public static class StandardRoleTemplates
                 Combine(
                     new[]
                     {
-                        "INVENTORY.VIEW", "STOCK_RECEIPT.POST", "STOCK_ISSUE.POST",
+                        "INVENTORY.VIEW", "INVENTORY.REPLENISH.CREATE", "STOCK_RECEIPT.POST", "STOCK_ISSUE.POST",
                         "PUTAWAY.POST",
                         "STOCK_COUNT.VIEW", "STOCK_COUNT.CREATE", "STOCK_COUNT.EDIT",
                         "STOCK_COUNT.SUBMIT", "STOCK_COUNT.APPROVE", "STOCK_COUNT.POST",
@@ -307,7 +307,7 @@ public static class StandardRoleTemplates
                 CurrentVersion,
                 new[]
                 {
-                    "INVENTORY.VIEW", "STOCK_RECEIPT.POST", "STOCK_ISSUE.POST", "PUTAWAY.POST",
+                    "INVENTORY.VIEW", "INVENTORY.REPLENISH.CREATE", "STOCK_RECEIPT.POST", "STOCK_ISSUE.POST", "PUTAWAY.POST",
                     "STOCK_COUNT.VIEW", "STOCK_COUNT.CREATE", "STOCK_COUNT.EDIT",
                     "STOCK_COUNT.SUBMIT", "STOCK_COUNT.CANCEL",
                     "BATCH.VIEW", "BATCH.CREATE", "BATCH.EDIT",
