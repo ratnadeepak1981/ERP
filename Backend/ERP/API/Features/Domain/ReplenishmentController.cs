@@ -57,11 +57,16 @@ public class ReplenishmentController : BaseApiController
 
         try
         {
+            var actorUserId = _currentUserContext.UserId;
+            var actorUserName = User.Identity?.Name ?? actorUserId.ToString();
+
             var result = await _replenishmentEngine.AssessStockAsync(
                 authResult.TenantId,
                 companyId,
                 branchId,
-                request);
+                request,
+                actorUserId,
+                actorUserName);
 
             return SuccessResponse(result);
         }
@@ -118,6 +123,98 @@ public class ReplenishmentController : BaseApiController
                 actorUserName);
 
             return SuccessResponse(result);
+        }
+        catch (Exception ex)
+        {
+            return HandleDomainException(ex);
+        }
+    }
+
+    /// <summary>
+    /// Retrieves outstanding replenishment requirements awaiting execution across Confirmed Sales Orders
+    /// and warehouse planning stock triggers (Reorder Level, Min Stock, Max Stock).
+    /// Requires INVENTORY.VIEW permission.
+    /// </summary>
+    [HttpGet("requirements")]
+    [RequirePermission("INVENTORY.VIEW")]
+    public async Task<IActionResult> GetPendingRequirements(
+        Guid companyId,
+        Guid branchId)
+    {
+        var authResult = await ValidateScopeAccess(companyId, branchId);
+        if (authResult.Action != null) return authResult.Action;
+
+        try
+        {
+            var requirements = await _replenishmentEngine.GetPendingRequirementsAsync(
+                authResult.TenantId,
+                companyId,
+                branchId);
+
+            return SuccessResponse(requirements);
+        }
+        catch (Exception ex)
+        {
+            return HandleDomainException(ex);
+        }
+    }
+
+    /// <summary>
+    /// Retrieves the historical replenishment execution records and outcomes for the authorized scope.
+    /// Requires INVENTORY.VIEW permission.
+    /// </summary>
+    [HttpGet("history")]
+    [RequirePermission("INVENTORY.VIEW")]
+    public async Task<IActionResult> GetExecutionHistory(
+        Guid companyId,
+        Guid branchId)
+    {
+        var authResult = await ValidateScopeAccess(companyId, branchId);
+        if (authResult.Action != null) return authResult.Action;
+
+        try
+        {
+            var history = await _replenishmentEngine.GetExecutionHistoryAsync(
+                authResult.TenantId,
+                companyId,
+                branchId);
+
+            return SuccessResponse(history);
+        }
+        catch (Exception ex)
+        {
+            return HandleDomainException(ex);
+        }
+    }
+
+    /// <summary>
+    /// Retrieves comprehensive execution history detail and line calculation snapshots for a specific run.
+    /// Requires INVENTORY.VIEW permission.
+    /// </summary>
+    [HttpGet("history/{runId:guid}")]
+    [RequirePermission("INVENTORY.VIEW")]
+    public async Task<IActionResult> GetExecutionDetail(
+        Guid companyId,
+        Guid branchId,
+        Guid runId)
+    {
+        var authResult = await ValidateScopeAccess(companyId, branchId);
+        if (authResult.Action != null) return authResult.Action;
+
+        try
+        {
+            var detail = await _replenishmentEngine.GetExecutionDetailAsync(
+                authResult.TenantId,
+                companyId,
+                branchId,
+                runId);
+
+            if (detail == null)
+            {
+                return NotFoundResponse($"Replenishment execution record '{runId}' was not found.");
+            }
+
+            return SuccessResponse(detail);
         }
         catch (Exception ex)
         {

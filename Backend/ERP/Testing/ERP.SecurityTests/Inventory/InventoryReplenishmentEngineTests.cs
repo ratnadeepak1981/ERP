@@ -1173,6 +1173,109 @@ public class InventoryReplenishmentEngineTests : IClassFixture<TestSecurityFixtu
         Assert.Equal(1900m, prInDb.TotalAmount);
     }
 
+    [Fact]
+    public async Task TwoList_GetPendingRequirementsAsync_ReturnsSalesOrdersAndFacilityPlanningTriggers()
+    {
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var branchId = TestConstants.BranchA1Id;
+
+        using var scope = _fixture.Services.CreateScope();
+        var engine = scope.ServiceProvider.GetRequiredService<IInventoryReplenishmentEngine>();
+
+        var requirements = await engine.GetPendingRequirementsAsync(tenantId, companyId, branchId);
+
+        Assert.NotNull(requirements);
+        Assert.NotEmpty(requirements);
+
+        // Verify all 4 assessment methods can be surfaced
+        var methods = requirements.Select(r => r.AssessmentMethod).Distinct().ToList();
+        Assert.Contains(ReplenishmentAssessmentMethod.ReorderLevel, methods);
+        Assert.Contains(ReplenishmentAssessmentMethod.MinimumStock, methods);
+        Assert.Contains(ReplenishmentAssessmentMethod.MaximumStock, methods);
+    }
+
+    [Fact]
+    public async Task TwoList_AssessStockAsync_RecordsAuditRecord_AccessibleViaHistoryAndDetail()
+    {
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var branchId = TestConstants.BranchA1Id;
+
+        using var scope = _fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DomainDbContext>();
+        var engine = scope.ServiceProvider.GetRequiredService<IInventoryReplenishmentEngine>();
+
+        var (wh, loc, cat, product) = await SetupWarehouseAndProductAsync(db, tenantId, companyId, branchId, TrackingMode.None);
+
+        var request = new ReplenishmentAssessmentRequest
+        {
+            WarehouseId = wh.WarehouseId,
+            Method = ReplenishmentAssessmentMethod.MinimumStock,
+            Items = new List<ReplenishmentItemDemandDto>
+            {
+                new() { ProductId = product.ProductId, RequiredQuantity = 25m }
+            }
+        };
+
+        var assessResult = await engine.AssessStockAsync(tenantId, companyId, branchId, request, Guid.NewGuid(), "test_user");
+        Assert.NotNull(assessResult);
+
+        var history = await engine.GetExecutionHistoryAsync(tenantId, companyId, branchId);
+        Assert.NotNull(history);
+        Assert.NotEmpty(history);
+
+        var latestRun = history.FirstOrDefault(h => h.WarehouseId == wh.WarehouseId);
+        Assert.NotNull(latestRun);
+        Assert.Equal("Completed", latestRun.AssessmentOutcome);
+        Assert.Equal(wh.WarehouseId, latestRun.WarehouseId);
+
+        var detail = await engine.GetExecutionDetailAsync(tenantId, companyId, branchId, latestRun.RunId);
+        Assert.NotNull(detail);
+        Assert.Equal(latestRun.RunReference, detail.RunReference);
+        Assert.NotEmpty(detail.Lines);
+    }
+
+    [Fact]
+    public async Task TwoList_Endpoints_RequirementsAndHistory_RequireInventoryView()
+    {
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var branchId = TestConstants.BranchA1Id;
+
+        // User without INVENTORY.VIEW
+        var unauthorizedClient = _fixture.CreateAuthenticatedClient(
+            userId: Guid.NewGuid(),
+            username: "no_view_user",
+            tenantId: tenantId,
+            roles: new[] { "NO_ACCESS" },
+            permissions: new string[0]);
+
+        var reqForbidden = await unauthorizedClient.GetAsync(
+            $"/api/companies/{companyId}/branches/{branchId}/inventory/replenishment/requirements");
+        Assert.Equal(HttpStatusCode.Forbidden, reqForbidden.StatusCode);
+
+        var histForbidden = await unauthorizedClient.GetAsync(
+            $"/api/companies/{companyId}/branches/{branchId}/inventory/replenishment/history");
+        Assert.Equal(HttpStatusCode.Forbidden, histForbidden.StatusCode);
+
+        // User with INVENTORY.VIEW
+        var viewClient = _fixture.CreateAuthenticatedClient(
+            userId: TestConstants.BranchUserA1Id,
+            username: "viewer",
+            tenantId: tenantId,
+            roles: new[] { "INVENTORY_VIEWER" },
+            permissions: new[] { "INVENTORY.VIEW" });
+
+        var reqOk = await viewClient.GetAsync(
+            $"/api/companies/{companyId}/branches/{branchId}/inventory/replenishment/requirements");
+        Assert.Equal(HttpStatusCode.OK, reqOk.StatusCode);
+
+        var histOk = await viewClient.GetAsync(
+            $"/api/companies/{companyId}/branches/{branchId}/inventory/replenishment/history");
+        Assert.Equal(HttpStatusCode.OK, histOk.StatusCode);
+    }
+
     private static async Task<(Warehouse Warehouse, WarehouseLocation Location, Category Category, Product Product)>
         SetupWarehouseAndProductAsync(DomainDbContext db, Guid tenantId, Guid companyId, Guid branchId, TrackingMode trackingMode)
     {

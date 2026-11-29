@@ -16,6 +16,9 @@ import { InputTextModule } from 'primeng/inputtext';
 import { DialogModule } from 'primeng/dialog';
 import { CheckboxModule } from 'primeng/checkbox';
 import { AppPageHeaderComponent } from '../../../../../shared/components/page-header/page-header.component';
+import { AppDataTableComponent } from '../../../../../shared/components/data-table/data-table.component';
+import { AppLoadingStateComponent } from '../../../../../shared/components/loading-state/loading-state.component';
+import { AppErrorStateComponent } from '../../../../../shared/components/error-state/error-state.component';
 import { AppEmptyStateComponent } from '../../../../../shared/components/empty-state/empty-state.component';
 import { AccessDeniedComponent } from '../../../../../shared/components/access-denied/access-denied.component';
 import { InventoryService } from '../../../../../core/services/inventory.service';
@@ -28,9 +31,14 @@ import {
   ReplenishmentLineAssessmentDto,
   CreateReplenishmentPrRequest,
   DraftPurchaseRequisitionResult,
-  ReplenishmentSourceType
+  ReplenishmentSourceType,
+  ReplenishmentAssessmentMethod,
+  ReplenishmentRequirementDto,
+  ReplenishmentExecutionHistoryDto,
+  ReplenishmentExecutionHistoryDetailDto
 } from '../../../../../core/models/inventory.models';
 import { WarehouseItem } from '../../../../../core/models/scope.models';
+import { DataTableColumn, DataTableAction } from '../../../../../shared/models/data-table-config.model';
 
 export interface ReplenishmentLineRow extends ReplenishmentLineAssessmentDto {
   selected: boolean;
@@ -49,6 +57,10 @@ export interface ReplenishmentErrorInfo {
   affectedItem?: string;
 }
 
+export type ReplenishmentTab = 'to-run' | 'completed' | 'assess';
+export type RequirementFilter = 'all' | 'sales-order' | 'reorder-level' | 'min-stock' | 'max-stock';
+export type HistoryFilter = 'all' | 'pr-created' | 'no-pr' | 'failed';
+
 @Component({
   selector: 'app-inventory-replenishment',
   standalone: true,
@@ -62,6 +74,8 @@ export interface ReplenishmentErrorInfo {
     DialogModule,
     CheckboxModule,
     AppPageHeaderComponent,
+    AppDataTableComponent,
+    AppLoadingStateComponent,
     AppEmptyStateComponent,
     AccessDeniedComponent
   ],
@@ -78,7 +92,34 @@ export class InventoryReplenishmentComponent implements OnInit, OnDestroy {
   private readonly fb = inject(FormBuilder);
   private readonly subs = new Subscription();
 
-  // State Signals
+  // Tab & Navigation State
+  readonly activeTab = signal<ReplenishmentTab>('to-run');
+
+  // Breadcrumbs
+  readonly breadcrumbs = [
+    { label: 'Workspace', routerLink: '/app/dashboard' },
+    { label: 'Inventory', routerLink: '/app/inventory' },
+    { label: 'Stock Replenishment' }
+  ];
+
+  // List 1: Replenishments to Run
+  readonly requirements = signal<ReplenishmentRequirementDto[]>([]);
+  readonly requirementsLoading = signal<boolean>(false);
+  readonly searchRequirementTerm = signal<string>('');
+  readonly activeRequirementFilter = signal<RequirementFilter>('all');
+
+  // List 2: Completed Replenishments
+  readonly executionHistory = signal<ReplenishmentExecutionHistoryDto[]>([]);
+  readonly historyLoading = signal<boolean>(false);
+  readonly searchHistoryTerm = signal<string>('');
+  readonly activeHistoryFilter = signal<HistoryFilter>('all');
+
+  // Execution History Detail Modal
+  readonly historyDetailDialogVisible = signal<boolean>(false);
+  readonly selectedHistoryDetail = signal<ReplenishmentExecutionHistoryDetailDto | null>(null);
+  readonly historyDetailLoading = signal<boolean>(false);
+
+  // Assessment & PR Creation State (Tab 3 / Action)
   readonly isAssessing = signal<boolean>(false);
   readonly isSubmitting = signal<boolean>(false);
   readonly error = signal<ReplenishmentErrorInfo | null>(null);
@@ -101,7 +142,7 @@ export class InventoryReplenishmentComponent implements OnInit, OnDestroy {
     notes: ['Batch Inventory Replenishment Requisition']
   });
 
-  // Computed state
+  // Authorization & Permissions
   readonly hasPermission = computed(() => {
     if (this.authService.isTenantAdmin() || this.authService.isPlatformAdmin()) return true;
     const perms = this.authService.permissions();
@@ -120,6 +161,7 @@ export class InventoryReplenishmentComponent implements OnInit, OnDestroy {
     return perms.includes('INVENTORY.REPLENISH.CREATE');
   });
 
+  // Computeds for Assessment & PR Creation
   readonly selectedLines = computed(() => this.lineRows().filter(l => l.selected));
   readonly selectedLinesCount = computed(() => this.selectedLines().length);
 
@@ -143,13 +185,198 @@ export class InventoryReplenishmentComponent implements OnInit, OnDestroy {
     return rows.length > 0 && rows.every(r => r.selected);
   });
 
+  // Filtered Requirements Computed (List 1)
+  readonly filteredRequirements = computed<ReplenishmentRequirementDto[]>(() => {
+    let list = [...this.requirements()];
+    const filter = this.activeRequirementFilter();
+
+    if (filter !== 'all') {
+      list = list.filter(r => {
+        if (filter === 'sales-order') return r.assessmentMethod === ReplenishmentAssessmentMethod.ConfirmedSalesOrder;
+        if (filter === 'reorder-level') return r.assessmentMethod === ReplenishmentAssessmentMethod.ReorderLevel;
+        if (filter === 'min-stock') return r.assessmentMethod === ReplenishmentAssessmentMethod.MinimumStock;
+        if (filter === 'max-stock') return r.assessmentMethod === ReplenishmentAssessmentMethod.MaximumStock;
+        return true;
+      });
+    }
+
+    const term = this.searchRequirementTerm().trim().toLowerCase();
+    if (term) {
+      list = list.filter(r =>
+        (r.requirementReference || '').toLowerCase().includes(term) ||
+        (r.warehouseName || '').toLowerCase().includes(term) ||
+        (r.warehouseCode || '').toLowerCase().includes(term) ||
+        (r.productSummary || '').toLowerCase().includes(term)
+      );
+    }
+
+    return list;
+  });
+
+  // Filtered Execution History Computed (List 2)
+  readonly filteredHistory = computed<ReplenishmentExecutionHistoryDto[]>(() => {
+    let list = [...this.executionHistory()];
+    const filter = this.activeHistoryFilter();
+
+    if (filter !== 'all') {
+      list = list.filter(h => {
+        if (filter === 'pr-created') return h.draftPrOutcome === 'PR Created';
+        if (filter === 'no-pr') return h.draftPrOutcome === 'No PR Needed' || (!h.hasAnyShortage && h.assessmentOutcome === 'Completed');
+        if (filter === 'failed') return h.draftPrOutcome === 'Failed' || h.assessmentOutcome === 'Failed';
+        return true;
+      });
+    }
+
+    const term = this.searchHistoryTerm().trim().toLowerCase();
+    if (term) {
+      list = list.filter(h =>
+        (h.runReference || '').toLowerCase().includes(term) ||
+        (h.executedByUserName || '').toLowerCase().includes(term) ||
+        (h.warehouseName || '').toLowerCase().includes(term) ||
+        (h.purchaseRequisitionNumber || '').toLowerCase().includes(term) ||
+        (h.comments || '').toLowerCase().includes(term)
+      );
+    }
+
+    return list;
+  });
+
+  // DataTable Columns for Replenishments to Run (List 1)
+  readonly requirementColumns: DataTableColumn<ReplenishmentRequirementDto>[] = [
+    {
+      field: 'requirementReference',
+      header: 'Requirement Ref',
+      sortable: true,
+      width: '180px'
+    },
+    {
+      field: 'assessmentMethodName',
+      header: 'Method / Trigger',
+      sortable: true,
+      width: '170px'
+    },
+    {
+      field: 'warehouseName',
+      header: 'Target Facility',
+      sortable: true,
+      width: '210px',
+      format: (_val, row) => row ? `${row.warehouseName} (${row.warehouseCode})` : '-'
+    },
+    {
+      field: 'productSummary',
+      header: 'Requirements Summary',
+      width: '280px'
+    },
+    {
+      field: 'targetDate',
+      header: 'Target Date',
+      sortable: true,
+      width: '130px',
+      format: (val) => val ? new Date(val).toLocaleDateString() : 'Immediate'
+    },
+    {
+      field: 'status',
+      header: 'Status',
+      sortable: true,
+      width: '150px'
+    }
+  ];
+
+  readonly requirementRowActions: DataTableAction<ReplenishmentRequirementDto>[] = [
+    {
+      id: 'run',
+      label: 'Run Replenishment',
+      icon: 'pi pi-play',
+      disabled: () => !this.canRunAssessment(),
+      action: (row: ReplenishmentRequirementDto) => this.runReplenishmentForRequirement(row)
+    }
+  ];
+
+  // DataTable Columns for Completed Replenishments (List 2)
+  readonly historyColumns: DataTableColumn<ReplenishmentExecutionHistoryDto>[] = [
+    {
+      field: 'runReference',
+      header: 'Run Ref',
+      sortable: true,
+      width: '170px'
+    },
+    {
+      field: 'executedAt',
+      header: 'Executed At',
+      sortable: true,
+      width: '160px',
+      format: (val) => val ? new Date(val).toLocaleString() : '-'
+    },
+    {
+      field: 'executedByUserName',
+      header: 'Executed By',
+      sortable: true,
+      width: '140px'
+    },
+    {
+      field: 'assessmentMethodName',
+      header: 'Method',
+      sortable: true,
+      width: '170px'
+    },
+    {
+      field: 'warehouseName',
+      header: 'Target Facility',
+      sortable: true,
+      width: '180px',
+      format: (_val, row) => row ? (row.warehouseName || row.warehouseCode || '-') : '-'
+    },
+    {
+      field: 'totalProductsAssessed',
+      header: 'Assessed / Shortage',
+      width: '170px',
+      format: (_val, row) => row ? `${row.totalProductsAssessed} assessed (${row.shortageLinesCount} shortage)` : '-'
+    },
+    {
+      field: 'assessmentOutcome',
+      header: 'Assessment',
+      width: '120px'
+    },
+    {
+      field: 'draftPrOutcome',
+      header: 'Draft PR Outcome',
+      width: '140px'
+    },
+    {
+      field: 'purchaseRequisitionNumber',
+      header: 'PR Number',
+      width: '150px',
+      format: (val) => val || '-'
+    }
+  ];
+
+  readonly historyRowActions: DataTableAction<ReplenishmentExecutionHistoryDto>[] = [
+    {
+      id: 'view',
+      label: 'View Details',
+      icon: 'pi pi-eye',
+      action: (row: ReplenishmentExecutionHistoryDto) => this.openHistoryDetail(row)
+    },
+    {
+      id: 'inspect-pr',
+      label: 'Inspect PR',
+      icon: 'pi pi-external-link',
+      visible: (row) => !!row.purchaseRequisitionId,
+      action: (row: ReplenishmentExecutionHistoryDto) => this.inspectRequisition(row.purchaseRequisitionId || undefined)
+    }
+  ];
+
   ngOnInit(): void {
     this.subs.add(
       this.scopeService.scopeChange$.subscribe(() => {
         this.loadWarehouses();
+        this.loadRequirements();
+        this.loadHistory();
       })
     );
     this.loadWarehouses();
+    this.loadRequirements();
+    this.loadHistory();
   }
 
   ngOnDestroy(): void {
@@ -170,6 +397,142 @@ export class InventoryReplenishmentComponent implements OnInit, OnDestroy {
       },
       error: err => {
         this.setError('Network', 'Failed to load warehouses', err?.message || 'Server error', 'Verify network connection and retry.', true);
+      }
+    });
+  }
+
+  loadRequirements(): void {
+    const comp = this.scopeService.selectedCompany();
+    const branch = this.scopeService.selectedBranch();
+    if (!comp?.id || !branch?.id) return;
+
+    this.requirementsLoading.set(true);
+    this.inventoryService.getReplenishmentRequirements(comp.id, branch.id).subscribe({
+      next: reqs => {
+        this.requirementsLoading.set(false);
+        this.requirements.set(reqs || []);
+      },
+      error: err => {
+        this.requirementsLoading.set(false);
+        this.handleHttpError(err, 'Failed to Load Replenishment Requirements');
+      }
+    });
+  }
+
+  loadHistory(): void {
+    const comp = this.scopeService.selectedCompany();
+    const branch = this.scopeService.selectedBranch();
+    if (!comp?.id || !branch?.id) return;
+
+    this.historyLoading.set(true);
+    this.inventoryService.getReplenishmentHistory(comp.id, branch.id).subscribe({
+      next: hist => {
+        this.historyLoading.set(false);
+        this.executionHistory.set(hist || []);
+      },
+      error: err => {
+        this.historyLoading.set(false);
+        this.handleHttpError(err, 'Failed to Load Execution History');
+      }
+    });
+  }
+
+  refreshAll(): void {
+    this.error.set(null);
+    this.loadWarehouses();
+    this.loadRequirements();
+    this.loadHistory();
+  }
+
+  onRequirementAction(event: { action: string; row: ReplenishmentRequirementDto }): void {
+    if (event.action === 'run') {
+      this.runReplenishmentForRequirement(event.row);
+    }
+  }
+
+  onHistoryAction(event: { action: string; row: ReplenishmentExecutionHistoryDto }): void {
+    if (event.action === 'view') {
+      this.openHistoryDetail(event.row);
+    } else if (event.action === 'inspect-pr') {
+      this.inspectRequisition(event.row.purchaseRequisitionId || undefined);
+    }
+  }
+
+  openHistoryDetail(run: ReplenishmentExecutionHistoryDto): void {
+    const comp = this.scopeService.selectedCompany();
+    const branch = this.scopeService.selectedBranch();
+    if (!comp?.id || !branch?.id) return;
+
+    this.historyDetailLoading.set(true);
+    this.selectedHistoryDetail.set(null);
+    this.historyDetailDialogVisible.set(true);
+
+    this.inventoryService.getReplenishmentHistoryDetail(comp.id, branch.id, run.runId).subscribe({
+      next: detail => {
+        this.historyDetailLoading.set(false);
+        this.selectedHistoryDetail.set(detail);
+      },
+      error: err => {
+        this.historyDetailLoading.set(false);
+        this.handleHttpError(err, 'Failed to Load Run Execution Details');
+      }
+    });
+  }
+
+  runReplenishmentForRequirement(req: ReplenishmentRequirementDto): void {
+    if (!this.canRunAssessment()) {
+      this.setError('Authorization', 'Assessment Execution Prohibited', 'You have view-only access. Running replenishment assessments requires INVENTORY.REPLENISH.CREATE permission.', 'Contact your administrator for replenishment execution permissions.', false);
+      return;
+    }
+
+    if (req.warehouseId) {
+      this.selectedWarehouseId.set(req.warehouseId);
+    }
+
+    const comp = this.scopeService.selectedCompany();
+    const branch = this.scopeService.selectedBranch();
+    const whId = req.warehouseId || this.selectedWarehouseId();
+
+    if (!comp?.id || !branch?.id || !whId) {
+      this.setError('Validation', 'Facility or Scope Missing', 'Target warehouse facility or operating company scope is missing.', 'Select warehouse and branch.', false);
+      return;
+    }
+
+    this.isAssessing.set(true);
+    this.error.set(null);
+    this.createdRequisition.set(null);
+
+    const assessReq: ReplenishmentAssessmentRequest = {
+      warehouseId: whId,
+      method: req.assessmentMethod,
+      salesOrderId: req.sourceType === ReplenishmentSourceType.SalesOrder ? req.sourceEntityId : null,
+      items: []
+    };
+
+    this.inventoryService.assessReplenishment(comp.id, branch.id, assessReq).subscribe({
+      next: res => {
+        this.isAssessing.set(false);
+        this.assessmentResult.set(res);
+        this.activeTab.set('assess');
+
+        const rows: ReplenishmentLineRow[] = (res.lines || []).map(line => {
+          const defaultOrderQty = line.shortageQuantity > 0 ? line.shortageQuantity : 0;
+          const unitPrice = line.estimatedUnitPrice || 0;
+          return {
+            ...line,
+            selected: line.hasShortage,
+            orderQuantity: defaultOrderQty,
+            lineTotal: Math.round(defaultOrderQty * unitPrice * 100) / 100
+          };
+        });
+
+        this.lineRows.set(rows);
+        // Refresh history to pick up the newly recorded assessment run
+        this.loadHistory();
+      },
+      error: err => {
+        this.isAssessing.set(false);
+        this.handleHttpError(err, 'Stock Assessment Failed');
       }
     });
   }
@@ -207,12 +570,6 @@ export class InventoryReplenishmentComponent implements OnInit, OnDestroy {
     this.createdRequisition.set(null);
 
     // Assess demand against warehouse inventory rules
-    const req: ReplenishmentAssessmentRequest = {
-      warehouseId: whId,
-      items: [] // Server queries all active products in scope when items list is empty or evaluates master list
-    };
-
-    // First load products for assessment
     this.masterDataService.getProducts().subscribe({
       next: prods => {
         const activeProds = (prods || []).filter(p => p.isActive !== false && p.isStockTracked !== false);
@@ -228,7 +585,7 @@ export class InventoryReplenishmentComponent implements OnInit, OnDestroy {
             productId: p.productId,
             requiredQuantity: 10,
             unitOfMeasureId: p.unitOfMeasureId,
-            remarks: `Min/Max threshold assessment for ${p.productCode}`
+            remarks: `Facility threshold evaluation for ${p.productCode}`
           }))
         };
 
@@ -236,6 +593,7 @@ export class InventoryReplenishmentComponent implements OnInit, OnDestroy {
           next: res => {
             this.isAssessing.set(false);
             this.assessmentResult.set(res);
+            this.activeTab.set('assess');
 
             const rows: ReplenishmentLineRow[] = (res.lines || []).map(line => {
               const defaultOrderQty = line.shortageQuantity > 0 ? line.shortageQuantity : 0;
@@ -249,6 +607,7 @@ export class InventoryReplenishmentComponent implements OnInit, OnDestroy {
             });
 
             this.lineRows.set(rows);
+            this.loadHistory();
           },
           error: err => {
             this.isAssessing.set(false);
@@ -365,13 +724,13 @@ export class InventoryReplenishmentComponent implements OnInit, OnDestroy {
         this.isSubmitting.set(false);
         this.confirmDialogVisible.set(false);
         this.createdRequisition.set(res);
-        // Clear idempotency key on complete success so next new batch generates a fresh key
         this.currentIdempotencyKey.set('');
+        // Refresh history to include the created Draft PR run
+        this.loadHistory();
       },
       error: err => {
         this.isSubmitting.set(false);
         this.handleHttpError(err, 'Draft Requisition Creation Failed');
-        // NOTE: We intentionally PRESERVE this.currentIdempotencyKey() so a retry uses the exact same key!
       }
     });
   }
@@ -394,6 +753,7 @@ export class InventoryReplenishmentComponent implements OnInit, OnDestroy {
     this.lineRows.set([]);
     this.error.set(null);
     this.currentIdempotencyKey.set('');
+    this.activeTab.set('to-run');
   }
 
   private handleHttpError(err: any, fallbackTitle: string): void {

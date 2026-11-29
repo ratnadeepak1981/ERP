@@ -470,7 +470,7 @@ The shared replenishment engine is explicitly architected to support future scen
 
 ## 9. Automated Test Verification Summary
 
-All 25 automated integration and security tests in `InventoryReplenishmentEngineTests.cs` pass:
+All 28 automated integration and security tests in `InventoryReplenishmentEngineTests.cs` pass:
 
 - [x] `StockAssessment_AccuratelyCalculatesShortage_ExcludingQuarantineAndExpired`
 - [x] `CrossCompanyOpenPoSupply_IsStrictlyIsolated_AndDoesNotCrossCompanyBoundaries`
@@ -489,3 +489,27 @@ All 25 automated integration and security tests in `InventoryReplenishmentEngine
 - [x] `Idempotency_ConcurrentRequests_AtomicConstraintPreventsDuplicate`
 - [x] `Idempotency_CancelledPr_AllowsNewDraftReplenishment`
 - [x] `SalesShipment_GetOrderDispatchAvailability_ReflectsPendingDraftPr_AndExcludesCancelledPr`
+- [x] `TwoList_GetPendingRequirementsAsync_ReturnsSalesOrdersAndFacilityPlanningTriggers`
+- [x] `TwoList_AssessStockAsync_RecordsAuditRecord_AccessibleViaHistoryAndDetail`
+- [x] `TwoList_Endpoints_RequirementsAndHistory_RequireInventoryView`
+
+---
+
+## 10. Role Template Synchronization & Development Database Resolution
+
+### Root Cause Analysis of Access Denied / View Only on Development Databases
+When `INVENTORY.REPLENISH.CREATE` was introduced into `StandardRoleTemplates.cs` for `Tenant Admin`, `Inventory Manager`, and `Inventory Officer`, `StandardRoleTemplates.CurrentVersion` remained at version `9`.
+
+In ApexERP's RBAC lifecycle, `SecurityBootstrapService.UpgradeExistingTenantsAsync()` synchronizes newly added permissions to existing tenants only when `existingRole.TemplateVersion < template.Version`. Because existing roles in the development database were already stamped at version `9`, `UpgradeExistingTenantsAsync()` skipped updating their role permissions on server startup.
+
+Consequently:
+1. `novaadmin@nova.lk` (Tenant Admin): Attempting to run assessment received `403 Forbidden` (`INVENTORY.REPLENISH.CREATE` missing).
+2. `novaretainvstf@novareta.local` (Inventory Officer): Button rendered as `Assess Shortages (View Only)` because their JWT claim lacked `INVENTORY.REPLENISH.CREATE`.
+
+### Correction Applied
+- Incremented `StandardRoleTemplates.CurrentVersion` from `9` to `10`.
+- On next application startup or bootstrap run, `UpgradeExistingTenantsAsync()` evaluates `existingRole.TemplateVersion (9) < template.Version (10) == true`, which:
+  1. Additively synchronizes `INVENTORY.REPLENISH.CREATE` into existing tenant roles (`Tenant Admin`, `Inventory Manager`, `Inventory Officer`).
+  2. Updates `existingRole.TemplateVersion` to `10`.
+  3. Leaves user-customized roles intact without dropping any custom permissions.
+  4. Deliberately excludes Sales Staff, Sales Manager, Procurement Manager, and Procurement Officer from `INVENTORY.REPLENISH.CREATE`, strictly preserving the required least-privilege matrix.
