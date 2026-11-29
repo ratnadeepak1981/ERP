@@ -21,7 +21,10 @@ import {
   ReplenishmentAssessmentRequest,
   ReplenishmentAssessmentResult,
   CreateReplenishmentPrRequest,
-  DraftPurchaseRequisitionResult
+  DraftPurchaseRequisitionResult,
+  ReplenishmentRequirementDto,
+  ReplenishmentExecutionHistoryDto,
+  ReplenishmentExecutionHistoryDetailDto
 } from '../models/inventory.models';
 
 export interface StockIssueQueryParams {
@@ -414,6 +417,51 @@ export class InventoryService {
       map(res => {
         if (!res?.data) {
           throw new Error(res?.message || 'Failed to create replenishment draft purchase requisition.');
+        }
+        return res.data;
+      })
+    );
+  }
+
+  /**
+   * Retrieves outstanding replenishment requirements awaiting evaluation.
+   */
+  getReplenishmentRequirements(
+    companyId: string,
+    branchId: string
+  ): Observable<ReplenishmentRequirementDto[]> {
+    const url = buildApiUrl(`/companies/${companyId}/branches/${branchId}/inventory/replenishment/requirements`);
+    return this.http.get<ApiResponse<ReplenishmentRequirementDto[]>>(url).pipe(
+      map(res => res?.data || [])
+    );
+  }
+
+  /**
+   * Retrieves completed replenishment run execution history records.
+   */
+  getReplenishmentHistory(
+    companyId: string,
+    branchId: string
+  ): Observable<ReplenishmentExecutionHistoryDto[]> {
+    const url = buildApiUrl(`/companies/${companyId}/branches/${branchId}/inventory/replenishment/history`);
+    return this.http.get<ApiResponse<ReplenishmentExecutionHistoryDto[]>>(url).pipe(
+      map(res => res?.data || [])
+    );
+  }
+
+  /**
+   * Retrieves execution detail and calculated line snapshots for a specific run.
+   */
+  getReplenishmentHistoryDetail(
+    companyId: string,
+    branchId: string,
+    runId: string
+  ): Observable<ReplenishmentExecutionHistoryDetailDto> {
+    const url = buildApiUrl(`/companies/${companyId}/branches/${branchId}/inventory/replenishment/history/${runId}`);
+    return this.http.get<ApiResponse<ReplenishmentExecutionHistoryDetailDto>>(url).pipe(
+      map(res => {
+        if (!res?.data) {
+          throw new Error(res?.message || `Execution run ${runId} not found.`);
         }
         return res.data;
       })

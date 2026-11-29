@@ -19,7 +19,9 @@ public interface IInventoryReplenishmentEngine
         Guid tenantId,
         Guid companyId,
         Guid branchId,
-        ReplenishmentAssessmentRequest request);
+        ReplenishmentAssessmentRequest request,
+        Guid? actorUserId = null,
+        string? actorUserName = null);
 
     /// <summary>
     /// Evaluates stock shortages and generates a genuine persistent Draft Purchase Requisition

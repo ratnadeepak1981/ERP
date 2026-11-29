@@ -15,6 +15,7 @@ import { AppPageHeaderComponent } from '../../../../../shared/components/page-he
 import { CustomerQuotationService } from '../../../../../core/services/customer-quotation.service';
 import { CustomerAddressService } from '../../../../../core/services/customer-address.service';
 import { EcommerceCatalogueService } from '../../../../../core/services/ecommerce-catalogue.service';
+import { TenantContextService } from '../../../../../core/services/tenant-context.service';
 import { AuthService } from '../../../../../core/auth/auth.service';
 import { CustomerAddressPortalDto } from '../../../../../core/models/customer-address.models';
 import { PublicEcommerceProductDto } from '../../../../../core/models/ecommerce-catalogue.models';
@@ -59,6 +60,7 @@ export class CustomerQuotationRequestComponent implements OnInit {
   private readonly quotationService = inject(CustomerQuotationService);
   private readonly addressService = inject(CustomerAddressService);
   private readonly catalogueService = inject(EcommerceCatalogueService);
+  readonly tenantContext = inject(TenantContextService);
   readonly authService = inject(AuthService);
 
   // Breadcrumbs matching standard ApexERP conventions
@@ -78,8 +80,8 @@ export class CustomerQuotationRequestComponent implements OnInit {
   // Authenticated Context Signals
   readonly customerName = signal<string>('Corporate Account');
   readonly customerCode = signal<string>('CUST-B2B');
-  readonly sellingCompanyName = signal<string>('Apex Manufacturing Ltd');
-  readonly sellingCompanyId = signal<string>('');
+  readonly sellingCompanyName = signal<string>(this.tenantContext.currentTenant()?.name || 'Selling Company');
+  readonly sellingCompanyId = signal<string>(this.tenantContext.currentTenant()?.tenantId || this.authService.tenantId() || '');
   readonly currencyCode = signal<string>('USD');
 
   // Master Data Signals
@@ -130,22 +132,40 @@ export class CustomerQuotationRequestComponent implements OnInit {
     this.http.get<ApiResponse<any>>(buildApiUrl('/portal/profile')).subscribe({
       next: (res) => {
         if (res?.data) {
-          const cust = res.data.customer;
+          const cust = res.data.customer || res.data.Customer;
           if (cust) {
-            this.customerName.set(cust.customerName || cust.customerCode || 'Corporate Customer');
-            this.customerCode.set(cust.customerCode || 'B2B');
-            if (cust.currencyCode) {
-              this.currencyCode.set(cust.currencyCode);
-            }
+            const name = cust.customerName || cust.CustomerName;
+            const code = cust.customerCode || cust.CustomerCode;
+            const curr = cust.currencyCode || cust.CurrencyCode;
+            if (name) this.customerName.set(name);
+            if (code) this.customerCode.set(code);
+            if (curr) this.currencyCode.set(curr);
           }
 
-          const sellingCompanies = res.data.availableSellingCompanies;
+          const sellingCompanies = res.data.availableSellingCompanies || res.data.AvailableSellingCompanies;
           if (sellingCompanies && sellingCompanies.length > 0) {
-            this.sellingCompanyName.set(sellingCompanies[0].companyName || 'Selling Company');
-            this.sellingCompanyId.set(sellingCompanies[0].companyId || '');
-            if (sellingCompanies[0].currencyCode && !cust?.currencyCode) {
-              this.currencyCode.set(sellingCompanies[0].currencyCode);
+            const first = sellingCompanies[0];
+            const compName = first.companyName || first.CompanyName;
+            const compId = first.companyId || first.CompanyId;
+            const compCurr = first.baseCurrencyCode || first.BaseCurrencyCode || first.currencyCode || first.CurrencyCode;
+
+            if (compName) this.sellingCompanyName.set(compName);
+            if (compId) this.sellingCompanyId.set(compId);
+            if (compCurr && !this.currencyCode()) {
+              this.currencyCode.set(compCurr);
             }
+          }
+        }
+
+        // Fallback for selling company if not resolved from profile
+        if (!this.sellingCompanyId()) {
+          const fallbackId = this.tenantContext.currentTenant()?.tenantId || this.authService.tenantId();
+          if (fallbackId) {
+            this.sellingCompanyId.set(fallbackId);
+          }
+          const tenantTitle = this.tenantContext.currentTenant()?.name;
+          if (tenantTitle && (!this.sellingCompanyName() || this.sellingCompanyName() === 'Selling Company')) {
+            this.sellingCompanyName.set(tenantTitle);
           }
         }
 
@@ -155,7 +175,19 @@ export class CustomerQuotationRequestComponent implements OnInit {
         // 3. Load Sellable Product Catalogue for Lookup
         this.loadProducts();
       },
-      error: () => {
+      error: (err) => {
+        console.warn('Unable to load customer profile, falling back to active tenant context:', err);
+        if (!this.sellingCompanyId()) {
+          const fallbackId = this.tenantContext.currentTenant()?.tenantId || this.authService.tenantId();
+          if (fallbackId) {
+            this.sellingCompanyId.set(fallbackId);
+          }
+          const tenantTitle = this.tenantContext.currentTenant()?.name;
+          if (tenantTitle && (!this.sellingCompanyName() || this.sellingCompanyName() === 'Selling Company')) {
+            this.sellingCompanyName.set(tenantTitle);
+          }
+        }
+
         // Fallback for standalone demo mode
         this.loadAddresses();
         this.loadProducts();
@@ -180,7 +212,15 @@ export class CustomerQuotationRequestComponent implements OnInit {
   }
 
   private loadProducts(): void {
-    const compId = this.sellingCompanyId();
+    const compId = this.sellingCompanyId() || this.tenantContext.currentTenant()?.tenantId || this.authService.tenantId() || '';
+    if (!compId) {
+      this.loading.set(false);
+      if (this.lines().length === 0) {
+        this.addLine();
+      }
+      return;
+    }
+
     this.catalogueService.getPublicCatalogue(compId).subscribe({
       next: (prods) => {
         this.catalogueProducts.set(prods || []);
@@ -191,7 +231,9 @@ export class CustomerQuotationRequestComponent implements OnInit {
           this.addLine();
         }
       },
-      error: () => {
+      error: (err) => {
+        console.error('Failed to load catalogue products for company/tenant:', compId, err);
+        this.catalogueProducts.set([]);
         this.loading.set(false);
         if (this.lines().length === 0) {
           this.addLine();

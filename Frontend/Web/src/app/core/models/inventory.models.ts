@@ -589,6 +589,13 @@ export interface ReplenishmentLineAssessmentDto {
   unitOfMeasureId?: string | null;
   unitOfMeasure: string;
   estimatedUnitPrice?: number | null;
+  confirmedSoQuantity?: number;
+  dispatchedQuantity?: number;
+  pendingPrQuantity?: number;
+  additionalPrRequiredQuantity?: number;
+  hasPendingPr?: boolean;
+  pendingPrId?: string | null;
+  pendingPrNumber?: string | null;
 }
 
 export interface ReplenishmentAssessmentResult {
@@ -636,5 +643,65 @@ export interface DraftPurchaseRequisitionResult {
   isReused?: boolean;
   message: string;
 }
+
+export interface ReplenishmentRequirementDto {
+  requirementId: string;
+  requirementReference: string;
+  warehouseId: string;
+  warehouseCode: string;
+  warehouseName: string;
+  assessmentMethod: ReplenishmentAssessmentMethod;
+  assessmentMethodName: string;
+  sourceType: ReplenishmentSourceType;
+  sourceEntityId?: string | null;
+  sourceReference?: string | null;
+  productSummary: string;
+  productCount: number;
+  totalDemandQuantity: number;
+  targetDate?: string | null;
+  createdAt: string;
+  status: string;
+  canRunAssessment: boolean;
+}
+
+export interface DraftPrLineResultDto {
+  requisitionItemId: string;
+  productId: string;
+  productCode: string;
+  productName: string;
+  quantity: number;
+  estimatedUnitPrice: number;
+  lineTotal: number;
+  unitOfMeasure: string;
+}
+
+export interface ReplenishmentExecutionHistoryDto {
+  runId: string;
+  runReference: string;
+  executedAt: string;
+  executedByUserId?: string | null;
+  executedByUserName: string;
+  warehouseId: string;
+  warehouseCode: string;
+  warehouseName: string;
+  assessmentMethod: ReplenishmentAssessmentMethod;
+  assessmentMethodName: string;
+  assessmentOutcome: string;
+  totalProductsAssessed: number;
+  shortageLinesCount: number;
+  hasAnyShortage: boolean;
+  draftPrOutcome: string;
+  purchaseRequisitionId?: string | null;
+  purchaseRequisitionNumber?: string | null;
+  comments: string;
+  failureReason?: string | null;
+}
+
+export interface ReplenishmentExecutionHistoryDetailDto extends ReplenishmentExecutionHistoryDto {
+  totalRequisitionAmount: number;
+  lines: ReplenishmentLineAssessmentDto[];
+  createdPrLines: DraftPrLineResultDto[];
+}
+
 
 
