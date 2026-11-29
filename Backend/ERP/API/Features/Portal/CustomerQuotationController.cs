@@ -109,12 +109,13 @@ public class CustomerQuotationController : BaseApiController
         CancellationToken ct = default)
     {
         if (!_customerContext.IsCustomer)
-            return Forbid();
+            return ForbiddenResponse("Authenticated user is not recognized as an active customer in this tenant context.");
 
         // Corporate/Company customer authorization check: Individual/Retail customers cannot submit Company Quotation Requests
         bool isIndividualRetail = _customerContext.Roles.Any(r =>
             string.Equals(r, "CUSTOMER_INDIVIDUAL", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(r, "Customer Individual", StringComparison.OrdinalIgnoreCase));
+            string.Equals(r, "Customer Individual", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(r, "Individual Retail Customer", StringComparison.OrdinalIgnoreCase));
 
         bool isCompanyCustomer = _customerContext.Roles.Any(r =>
             r.Contains("CUSTOMER_COMPANY", StringComparison.OrdinalIgnoreCase) ||
@@ -126,6 +127,25 @@ public class CustomerQuotationController : BaseApiController
         // Purchasing permission check
         bool hasPurchasingAuthority = _customerContext.Permissions.Contains("PORTAL_QUOTATION.REQUEST")
             || _customerContext.Permissions.Contains("PORTAL.QUOTATION.REQUEST");
+
+        if (!hasPurchasingAuthority && isCompanyCustomer)
+        {
+            var contactId = _customerContext.ContactId;
+            var custId = _customerContext.CustomerId;
+            if (contactId != Guid.Empty && custId != Guid.Empty)
+            {
+                var isPrimary = await _domainContext.CustomerContacts
+                    .AnyAsync(cc => cc.TenantId == _customerContext.TenantId &&
+                                    cc.CustomerId == custId &&
+                                    cc.ContactId == contactId &&
+                                    cc.IsPrimary &&
+                                    cc.IsActive, ct);
+                if (isPrimary)
+                {
+                    hasPurchasingAuthority = true;
+                }
+            }
+        }
 
         if (!hasPurchasingAuthority)
             return ForbiddenResponse("Purchasing authority required to submit Sales Quotation requests.");
@@ -148,7 +168,7 @@ public class CustomerQuotationController : BaseApiController
         if (customer == null)
             return UnauthorizedResponse("Customer company is inactive or not found.");
 
-        // 3. Resolve Selling Company if not provided
+        // 3. Resolve Selling Company if not provided or passed as tenantId
         if (companyId == Guid.Empty)
         {
             var defaultCompany = await _domainContext.Companies
@@ -162,6 +182,17 @@ public class CustomerQuotationController : BaseApiController
 
             companyId = defaultCompany.Id;
         }
+        else
+        {
+            var matchedCompany = await _domainContext.Companies
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.TenantId == _customerContext.TenantId && (c.Id == companyId || c.TenantId == companyId) && c.IsActive, ct);
+
+            if (matchedCompany != null)
+            {
+                companyId = matchedCompany.Id;
+            }
+        }
 
         // 4. Resolve Selling Branch if not provided
         if (branchId == Guid.Empty)
@@ -171,6 +202,17 @@ public class CustomerQuotationController : BaseApiController
                 .Where(b => b.CompanyId == companyId && b.IsActive)
                 .OrderBy(b => b.Name)
                 .FirstOrDefaultAsync(ct);
+
+            if (defaultBranch == null)
+            {
+                defaultBranch = await (from b in _domainContext.Branches
+                                       join c in _domainContext.Companies on b.CompanyId equals c.Id
+                                       where c.TenantId == _customerContext.TenantId && b.IsActive && c.IsActive
+                                       orderby b.Name
+                                       select b)
+                                      .AsNoTracking()
+                                      .FirstOrDefaultAsync(ct);
+            }
 
             if (defaultBranch == null)
                 return BadRequestResponse("Selling company has no active branches available to receive quotation requests.");

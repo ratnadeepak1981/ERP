@@ -10,53 +10,98 @@
     <app-page-header
       title="Inventory Replenishment"
       subtitle="Assess stock shortages across physical on-hand, allocations, quarantine holdings, and open PO supply to prepare persistent Draft Purchase Requisitions."
+      [breadcrumbs]="breadcrumbs"
     >
       <div actions class="header-actions-wrap">
-        @if (createdRequisition()) {
+        <button
+          type="button"
+          class="erp-button erp-button-secondary"
+          (click)="refreshAll()"
+          [disabled]="requirementsLoading() || historyLoading() || isAssessing()"
+          title="Refresh replenishment lists"
+        >
+          <i class="pi pi-refresh" [class.pi-spin]="requirementsLoading() || historyLoading()"></i>
+          <span>Refresh</span>
+        </button>
+
+        @if (activeTab() !== 'assess') {
+          <button
+            type="button"
+            class="erp-button erp-button-primary"
+            (click)="activeTab.set('assess')"
+            title="Open warehouse assessment & PR generator"
+          >
+            <i class="pi pi-search-plus"></i>
+            <span>New Assessment</span>
+          </button>
+        } @else {
           <button
             type="button"
             class="erp-button erp-button-secondary"
-            (click)="resetWorkflow()"
+            (click)="activeTab.set('to-run')"
+            title="Return to replenishment lists"
           >
-            <i class="pi pi-refresh"></i>
-            <span>New Assessment</span>
+            <i class="pi pi-arrow-left"></i>
+            <span>Back to Lists</span>
           </button>
+        }
+
+        @if (createdRequisition()) {
           <button
             type="button"
             class="erp-button erp-button-primary"
             (click)="inspectRequisition()"
           >
             <i class="pi pi-external-link"></i>
-            <span>Inspect PR in Procurement</span>
+            <span>Inspect PR</span>
           </button>
-        } @else if (assessmentResult() && lineRows().length > 0) {
-          @if (canRunAssessment()) {
-            <button
-              type="button"
-              class="erp-button erp-button-secondary"
-              (click)="runAssessment()"
-              [disabled]="isAssessing() || isSubmitting()"
-            >
-              <i class="pi pi-refresh"></i>
-              <span>Re-Assess</span>
-            </button>
-          }
-          @if (canCreatePr()) {
-            <button
-              type="button"
-              class="erp-button erp-button-primary"
-              [disabled]="selectedLinesCount() === 0 || isAssessing() || isSubmitting()"
-              (click)="openConfirmDialog()"
-            >
-              <i class="pi pi-shopping-cart"></i>
-              <span>Create Draft PR ({{ selectedLinesCount() }} Selected)</span>
-            </button>
-          }
         }
       </div>
     </app-page-header>
 
-    <!-- Indeterminate Progress Indicator (Server Progress Not Arbitrarily Fabricated) -->
+    <!-- Navigation Tabs Bar -->
+    <div class="replenish-tabs-card erp-card">
+      <div class="tab-pills">
+        <button
+          type="button"
+          class="tab-pill"
+          [class.active]="activeTab() === 'to-run'"
+          (click)="activeTab.set('to-run')"
+        >
+          <i class="pi pi-clock pill-icon"></i>
+          <span>Replenishments to Run</span>
+          <span class="tab-badge">{{ requirements().length }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="tab-pill"
+          [class.active]="activeTab() === 'completed'"
+          (click)="activeTab.set('completed')"
+        >
+          <i class="pi pi-history pill-icon"></i>
+          <span>Completed Replenishments</span>
+          <span class="tab-badge">{{ executionHistory().length }}</span>
+        </button>
+
+        @if (activeTab() === 'assess' || assessmentResult()) {
+          <button
+            type="button"
+            class="tab-pill"
+            [class.active]="activeTab() === 'assess'"
+            (click)="activeTab.set('assess')"
+          >
+            <i class="pi pi-chart-line pill-icon"></i>
+            <span>Assessment & Draft PR</span>
+            @if (assessmentResult()?.linesWithShortage) {
+              <span class="tab-badge tab-badge-warn">{{ assessmentResult()!.linesWithShortage }} Deficit</span>
+            }
+          </button>
+        }
+      </div>
+    </div>
+
+    <!-- Indeterminate Progress Indicator -->
     @if (isAssessing()) {
       <div class="replenish-progress-card erp-card">
         <div class="erp-progress-bar-indeterminate"></div>
@@ -117,226 +162,585 @@
       </div>
     }
 
-    <!-- Success Outcome Banner -->
-    @if (createdRequisition(); as pr) {
-      <div class="replenish-success-card erp-card">
-        <div class="success-header">
-          <div class="success-icon-wrap">
-            <i class="pi pi-check-circle"></i>
-          </div>
-          <div class="success-content">
-            <div class="success-tag-wrap">
-              <span class="status-badge status-draft">{{ pr.status }}</span>
-              @if (pr.isReused) {
-                <span class="badge-reused"><i class="pi pi-history"></i> Existing Requisition Reconciled</span>
-              }
+    <!-- TAB 1: Replenishments to Run -->
+    @if (activeTab() === 'to-run') {
+      <div class="replenish-table-card erp-card">
+        <div class="table-controls-bar">
+          <div class="search-and-filters">
+            <!-- Search Box -->
+            <div class="search-input-box">
+              <i class="pi pi-search search-icon"></i>
+              <input
+                type="text"
+                class="p-inputtext p-inputtext-sm search-field"
+                placeholder="Search requirement, facility, or summary..."
+                [ngModel]="searchRequirementTerm()"
+                (ngModelChange)="searchRequirementTerm.set($event)"
+              />
             </div>
-            <h3 class="success-title">
-              Purchase Requisition <code>{{ pr.requisitionNumber }}</code> Ready
-            </h3>
-            <p class="success-desc">{{ pr.message }}</p>
-            <div class="success-meta-grid">
-              <div class="meta-item">
-                <span class="meta-label">Total Items</span>
-                <span class="meta-val">{{ pr.lineCount || pr.itemCount }} line(s)</span>
-              </div>
-              <div class="meta-item">
-                <span class="meta-label">Est. Requisition Spend</span>
-                <span class="meta-val">{{ totalEstimatedSpend() | currency }}</span>
-              </div>
-              <div class="meta-item">
-                <span class="meta-label">Inventory Balance Movement</span>
-                <span class="meta-val meta-zero">0.00 (Zero Movement)</span>
-              </div>
-              <div class="meta-item">
-                <span class="meta-label">Inventory Allocation</span>
-                <span class="meta-val meta-zero">0.00 (Zero Allocation)</span>
-              </div>
-            </div>
-          </div>
-          <div class="success-actions">
-            <button
-              type="button"
-              class="erp-button erp-button-primary"
-              (click)="inspectRequisition(pr.requisitionId)"
-            >
-              <i class="pi pi-arrow-right"></i>
-              <span>View in Procurement</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    }
 
-    <!-- Warehouse & Assessment Filter Card -->
-    @if (!createdRequisition()) {
-      <div class="erp-card filter-card">
-        <div class="filter-grid">
-          <div class="form-field">
-            <label for="whSelect" class="field-label">Target Warehouse Facility</label>
-            <select
-              id="whSelect"
-              class="fluent-select full-width"
-              [ngModel]="selectedWarehouseId()"
-              (ngModelChange)="onWarehouseChange($event)"
-              [disabled]="isAssessing() || isSubmitting()"
-            >
-              <option value="">-- Select Facility --</option>
-              @for (opt of warehouseOptions(); track opt.value) {
-                <option [value]="opt.value">{{ opt.label }}</option>
-              }
-            </select>
-          </div>
-          <div class="filter-actions">
-            @if (canRunAssessment()) {
+            <!-- Filter Pills -->
+            <div class="filter-pills">
               <button
                 type="button"
-                class="erp-button erp-button-primary"
-                [disabled]="!selectedWarehouseId() || isAssessing() || isSubmitting()"
-                (click)="runAssessment()"
+                class="filter-pill"
+                [class.active]="activeRequirementFilter() === 'all'"
+                (click)="activeRequirementFilter.set('all')"
               >
-                @if (isAssessing()) {
-                  <i class="pi pi-spin pi-spinner"></i>
-                  <span>Assessing...</span>
-                } @else {
-                  <i class="pi pi-search"></i>
-                  <span>Assess Shortages</span>
-                }
+                All Requirements
               </button>
-            } @else {
               <button
                 type="button"
-                class="erp-button erp-button-primary"
-                [disabled]="true"
-                title="Running assessments requires INVENTORY.REPLENISH.CREATE permission"
+                class="filter-pill"
+                [class.active]="activeRequirementFilter() === 'sales-order'"
+                (click)="activeRequirementFilter.set('sales-order')"
               >
-                <i class="pi pi-lock"></i>
-                <span>Assess Shortages (View Only)</span>
+                Confirmed Sales Orders
               </button>
-            }
-          </div>
-        </div>
-      </div>
-    }
-
-    <!-- Assessment Results Grid -->
-    @if (!createdRequisition() && assessmentResult()) {
-      <div class="erp-card grid-card">
-        <div class="grid-card-header">
-          <div class="header-summary">
-            <h3 class="grid-title">Assessment Results</h3>
-            <p class="grid-subtitle">
-              Warehouse: <strong>{{ assessmentResult()!.warehouseName }}</strong> |
-              Deficit Lines: <strong>{{ assessmentResult()!.linesWithShortage }}</strong> of {{ lineRows().length }}
-            </p>
-          </div>
-          @if (selectedLinesCount() > 0) {
-            <div class="batch-selection-pill">
-              <span class="pill-text">{{ selectedLinesCount() }} product(s) selected | Total Spend: <strong>{{ totalEstimatedSpend() | currency }}</strong></span>
+              <button
+                type="button"
+                class="filter-pill"
+                [class.active]="activeRequirementFilter() === 'reorder-level'"
+                (click)="activeRequirementFilter.set('reorder-level')"
+              >
+                Reorder Level
+              </button>
+              <button
+                type="button"
+                class="filter-pill"
+                [class.active]="activeRequirementFilter() === 'min-stock'"
+                (click)="activeRequirementFilter.set('min-stock')"
+              >
+                Minimum Stock
+              </button>
+              <button
+                type="button"
+                class="filter-pill"
+                [class.active]="activeRequirementFilter() === 'max-stock'"
+                (click)="activeRequirementFilter.set('max-stock')"
+              >
+                Maximum Stock
+              </button>
             </div>
-          }
+          </div>
         </div>
 
-        @if (lineRows().length === 0) {
+        @if (requirementsLoading()) {
+          <app-loading-state message="Loading pending replenishment requirements..."></app-loading-state>
+        } @else if (filteredRequirements().length === 0) {
           <app-empty-state
-            title="No Products Found"
-            message="No active stock-tracked products found for assessment in this warehouse."
+            icon="pi pi-check-circle"
+            title="No Outstanding Replenishment Requirements"
+            description="All active warehouses and sales orders are within authorized inventory thresholds. No replenishment demands awaiting execution."
           ></app-empty-state>
         } @else {
-          <div class="table-responsive">
-            <table class="erp-table replenishment-table">
-              <thead>
-                <tr>
-                  <th class="col-check">
-                    <p-checkbox
-                      [binary]="true"
-                      [ngModel]="isAllSelected()"
-                      (ngModelChange)="toggleSelectAll()"
-                      [disabled]="isSubmitting()"
-                    ></p-checkbox>
-                  </th>
-                  <th>Product</th>
-                  <th class="num-col">Demand / Min</th>
-                  <th class="num-col">Physical On-Hand</th>
-                  <th class="num-col">Allocated</th>
-                  <th class="num-col">Quarantine</th>
-                  <th class="num-col">Approved PO Supply</th>
-                  <th class="num-col">Net Available</th>
-                  <th class="num-col highlight-col">Shortage</th>
-                  <th class="num-col input-col">Requisition Qty</th>
-                  <th class="num-col">Est. Unit Price</th>
-                  <th class="num-col">Est. Total</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (row of lineRows(); track row.productId; let idx = $index) {
-                  <tr [class.row-selected]="row.selected" [class.row-shortage]="row.hasShortage" [class.row-error]="row.hasValidationError">
-                    <td class="col-check">
-                      <p-checkbox
-                        [binary]="true"
-                        [ngModel]="row.selected"
-                        (ngModelChange)="toggleRow(idx)"
-                        [disabled]="isSubmitting()"
-                      ></p-checkbox>
-                    </td>
-                    <td class="col-product">
-                      <span class="prod-code">{{ row.productCode }}</span>
-                      <span class="prod-name">{{ row.productName }}</span>
-                      @if (row.expiredQuantity > 0) {
-                        <span class="badge-expired" title="Expired batch stock deducted from eligible inventory">
-                          <i class="pi pi-clock"></i> {{ row.expiredQuantity | number:'1.2-2' }} Expired
-                        </span>
-                      }
-                    </td>
-                    <td class="num-col">{{ row.requiredQuantity | number:'1.2-2' }} {{ row.unitOfMeasure }}</td>
-                    <td class="num-col">{{ row.quantityOnHand | number:'1.2-2' }}</td>
-                    <td class="num-col">{{ row.quantityAllocated | number:'1.2-2' }}</td>
-                    <td class="num-col">{{ row.quantityQuarantine | number:'1.2-2' }}</td>
-                    <td class="num-col po-supply-col">
-                      @if (row.quantityOnOrder > 0) {
-                        <span class="po-supply-val">{{ row.quantityOnOrder | number:'1.2-2' }}</span>
-                      } @else {
-                        <span class="zero-dim">0.00</span>
-                      }
-                    </td>
-                    <td class="num-col" [class.net-negative]="row.netAvailableStock <= 0">
-                      {{ row.netAvailableStock | number:'1.2-2' }}
-                    </td>
-                    <td class="num-col highlight-col" [class.val-shortage]="row.shortageQuantity > 0">
-                      {{ row.shortageQuantity | number:'1.2-2' }}
-                    </td>
-                    <td class="num-col input-col">
-                      <input
-                        type="number"
-                        class="fluent-input p-inputtext-sm order-qty-input"
-                        [ngModel]="row.orderQuantity"
-                        (ngModelChange)="onQuantityChange(idx, $event)"
-                        min="0"
-                        step="0.01"
-                        [disabled]="isSubmitting()"
-                      />
-                      @if (row.hasValidationError) {
-                        <span class="cell-err-msg">{{ row.validationMessage }}</span>
-                      }
-                    </td>
-                    <td class="num-col">{{ (row.estimatedUnitPrice || 0) | currency }}</td>
-                    <td class="num-col font-bold">{{ row.lineTotal | currency }}</td>
-                    <td>
-                      @if (row.hasShortage) {
-                        <span class="badge badge-deficit">Shortage</span>
-                      } @else {
-                        <span class="badge badge-adequate">Adequate</span>
-                      }
-                    </td>
-                  </tr>
-                }
-              </tbody>
-            </table>
-          </div>
+          <app-data-table
+            [columns]="requirementColumns"
+            [data]="filteredRequirements()"
+            [rowActions]="requirementRowActions"
+            rowKey="requirementId"
+            [paginator]="true"
+            [showGlobalSearch]="false"
+          ></app-data-table>
         }
       </div>
     }
+
+    <!-- TAB 2: Completed Replenishments -->
+    @if (activeTab() === 'completed') {
+      <div class="replenish-table-card erp-card">
+        <div class="table-controls-bar">
+          <div class="search-and-filters">
+            <!-- Search Box -->
+            <div class="search-input-box">
+              <i class="pi pi-search search-icon"></i>
+              <input
+                type="text"
+                class="p-inputtext p-inputtext-sm search-field"
+                placeholder="Search run ref, user, facility, or PR #..."
+                [ngModel]="searchHistoryTerm()"
+                (ngModelChange)="searchHistoryTerm.set($event)"
+              />
+            </div>
+
+            <!-- Filter Pills -->
+            <div class="filter-pills">
+              <button
+                type="button"
+                class="filter-pill"
+                [class.active]="activeHistoryFilter() === 'all'"
+                (click)="activeHistoryFilter.set('all')"
+              >
+                All Runs
+              </button>
+              <button
+                type="button"
+                class="filter-pill"
+                [class.active]="activeHistoryFilter() === 'pr-created'"
+                (click)="activeHistoryFilter.set('pr-created')"
+              >
+                PR Created
+              </button>
+              <button
+                type="button"
+                class="filter-pill"
+                [class.active]="activeHistoryFilter() === 'no-pr'"
+                (click)="activeHistoryFilter.set('no-pr')"
+              >
+                Stock Adequate
+              </button>
+              <button
+                type="button"
+                class="filter-pill"
+                [class.active]="activeHistoryFilter() === 'failed'"
+                (click)="activeHistoryFilter.set('failed')"
+              >
+                Failed
+              </button>
+            </div>
+          </div>
+        </div>
+
+        @if (historyLoading()) {
+          <app-loading-state message="Loading replenishment execution history..."></app-loading-state>
+        } @else if (filteredHistory().length === 0) {
+          <app-empty-state
+            icon="pi pi-history"
+            title="No Execution History Records"
+            description="No replenishment assessment or draft requisition execution records found in this operating scope."
+          ></app-empty-state>
+        } @else {
+          <app-data-table
+            [columns]="historyColumns"
+            [data]="filteredHistory()"
+            [rowActions]="historyRowActions"
+            rowKey="runId"
+            [paginator]="true"
+            [showGlobalSearch]="false"
+          ></app-data-table>
+        }
+      </div>
+    }
+
+    <!-- TAB 3: Shortage Assessment & PR Generator -->
+    @if (activeTab() === 'assess') {
+      <!-- Success Outcome Banner -->
+      @if (createdRequisition(); as pr) {
+        <div class="replenish-success-card erp-card">
+          <div class="success-header">
+            <div class="success-icon-wrap">
+              <i class="pi pi-check-circle"></i>
+            </div>
+            <div class="success-content">
+              <div class="success-tag-wrap">
+                <span class="status-badge status-draft">{{ pr.status }}</span>
+                @if (pr.isReused) {
+                  <span class="badge-reused"><i class="pi pi-history"></i> Existing Requisition Reconciled</span>
+                }
+              </div>
+              <h3 class="success-title">
+                Purchase Requisition <code>{{ pr.requisitionNumber }}</code> Ready
+              </h3>
+              <p class="success-desc">{{ pr.message }}</p>
+              <div class="success-meta-grid">
+                <div class="meta-item">
+                  <span class="meta-label">Total Items</span>
+                  <span class="meta-val">{{ pr.lineCount || pr.itemCount }} line(s)</span>
+                </div>
+                <div class="meta-item">
+                  <span class="meta-label">Est. Requisition Spend</span>
+                  <span class="meta-val">{{ totalEstimatedSpend() | currency }}</span>
+                </div>
+                <div class="meta-item">
+                  <span class="meta-label">Inventory Balance Movement</span>
+                  <span class="meta-val meta-zero">0.00 (Zero Movement)</span>
+                </div>
+                <div class="meta-item">
+                  <span class="meta-label">Inventory Allocation</span>
+                  <span class="meta-val meta-zero">0.00 (Zero Allocation)</span>
+                </div>
+              </div>
+            </div>
+            <div class="success-actions">
+              <button
+                type="button"
+                class="erp-button erp-button-secondary"
+                (click)="resetWorkflow()"
+              >
+                <i class="pi pi-plus"></i>
+                <span>New Assessment</span>
+              </button>
+              <button
+                type="button"
+                class="erp-button erp-button-primary"
+                (click)="inspectRequisition(pr.requisitionId)"
+              >
+                <i class="pi pi-arrow-right"></i>
+                <span>View in Procurement</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      }
+
+      <!-- Warehouse Selection & Assessment Bar -->
+      @if (!createdRequisition()) {
+        <div class="erp-card filter-card">
+          <div class="filter-grid">
+            <div class="form-field">
+              <label for="whSelect" class="field-label">Target Warehouse Facility</label>
+              <select
+                id="whSelect"
+                class="fluent-select full-width"
+                [ngModel]="selectedWarehouseId()"
+                (ngModelChange)="onWarehouseChange($event)"
+                [disabled]="isAssessing() || isSubmitting()"
+              >
+                <option value="">-- Select Facility --</option>
+                @for (opt of warehouseOptions(); track opt.value) {
+                  <option [value]="opt.value">{{ opt.label }}</option>
+                }
+              </select>
+            </div>
+            <div class="filter-actions">
+              @if (canRunAssessment()) {
+                <button
+                  type="button"
+                  class="erp-button erp-button-primary"
+                  [disabled]="!selectedWarehouseId() || isAssessing() || isSubmitting()"
+                  (click)="runAssessment()"
+                >
+                  @if (isAssessing()) {
+                    <i class="pi pi-spin pi-spinner"></i>
+                    <span>Assessing...</span>
+                  } @else {
+                    <i class="pi pi-search"></i>
+                    <span>Assess Shortages</span>
+                  }
+                </button>
+              } @else {
+                <button
+                  type="button"
+                  class="erp-button erp-button-primary"
+                  [disabled]="true"
+                  title="Running assessments requires INVENTORY.REPLENISH.CREATE permission"
+                >
+                  <i class="pi pi-lock"></i>
+                  <span>Assess Shortages (View Only)</span>
+                </button>
+              }
+            </div>
+          </div>
+        </div>
+      }
+
+      <!-- Assessment Results Grid -->
+      @if (!createdRequisition() && assessmentResult()) {
+        <div class="erp-card grid-card">
+          <div class="grid-card-header">
+            <div class="header-summary">
+              <h3 class="grid-title">Assessment Results</h3>
+              <p class="grid-subtitle">
+                Warehouse: <strong>{{ assessmentResult()!.warehouseName }}</strong> |
+                Deficit Lines: <strong>{{ assessmentResult()!.linesWithShortage }}</strong> of {{ lineRows().length }}
+              </p>
+            </div>
+            @if (selectedLinesCount() > 0) {
+              <div class="batch-selection-pill">
+                <span class="pill-text">{{ selectedLinesCount() }} product(s) selected | Total Spend: <strong>{{ totalEstimatedSpend() | currency }}</strong></span>
+              </div>
+            }
+          </div>
+
+          @if (lineRows().length === 0) {
+            <app-empty-state
+              title="No Products Found"
+              message="No active stock-tracked products found for assessment in this warehouse."
+            ></app-empty-state>
+          } @else {
+            <div class="table-responsive">
+              <table class="erp-table replenishment-table">
+                <thead>
+                  <tr>
+                    <th class="col-check">
+                      <p-checkbox
+                        [binary]="true"
+                        [ngModel]="isAllSelected()"
+                        (ngModelChange)="toggleSelectAll()"
+                        [disabled]="isSubmitting()"
+                      ></p-checkbox>
+                    </th>
+                    <th>Product</th>
+                    <th class="num-col">Demand / Min</th>
+                    <th class="num-col">Physical On-Hand</th>
+                    <th class="num-col">Allocated</th>
+                    <th class="num-col">Quarantine</th>
+                    <th class="num-col">Approved PO Supply</th>
+                    <th class="num-col">Net Available</th>
+                    <th class="num-col highlight-col">Shortage</th>
+                    <th class="num-col">Pending PR</th>
+                    <th class="num-col">Additional PR</th>
+                    <th class="num-col input-col">Requisition Qty</th>
+                    <th class="num-col">Est. Unit Price</th>
+                    <th class="num-col">Est. Total</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (row of lineRows(); track row.productId; let idx = $index) {
+                    <tr [class.row-selected]="row.selected" [class.row-shortage]="row.hasShortage" [class.row-error]="row.hasValidationError">
+                      <td class="col-check">
+                        <p-checkbox
+                          [binary]="true"
+                          [ngModel]="row.selected"
+                          (ngModelChange)="toggleRow(idx)"
+                          [disabled]="isSubmitting()"
+                        ></p-checkbox>
+                      </td>
+                      <td class="col-product">
+                        <span class="prod-code">{{ row.productCode }}</span>
+                        <span class="prod-name">{{ row.productName }}</span>
+                        @if (row.expiredQuantity > 0) {
+                          <span class="badge-expired" title="Expired batch stock deducted from eligible inventory">
+                            <i class="pi pi-clock"></i> {{ row.expiredQuantity | number:'1.2-2' }} Expired
+                          </span>
+                        }
+                      </td>
+                      <td class="num-col">{{ row.requiredQuantity | number:'1.2-2' }} {{ row.unitOfMeasure }}</td>
+                      <td class="num-col">{{ row.quantityOnHand | number:'1.2-2' }}</td>
+                      <td class="num-col">{{ row.quantityAllocated | number:'1.2-2' }}</td>
+                      <td class="num-col">{{ row.quantityQuarantine | number:'1.2-2' }}</td>
+                      <td class="num-col po-supply-col">
+                        @if (row.quantityOnOrder > 0) {
+                          <span class="po-supply-val">{{ row.quantityOnOrder | number:'1.2-2' }}</span>
+                        } @else {
+                          <span class="zero-dim">0.00</span>
+                        }
+                      </td>
+                      <td class="num-col" [class.net-negative]="row.netAvailableStock <= 0">
+                        {{ row.netAvailableStock | number:'1.2-2' }}
+                      </td>
+                      <td class="num-col highlight-col" [class.val-shortage]="row.shortageQuantity > 0">
+                        {{ row.shortageQuantity | number:'1.2-2' }}
+                      </td>
+                      <td class="num-col">
+                        @if ((row.pendingPrQuantity || 0) > 0) {
+                          <span class="badge-pending-pr" [title]="'Covered by PR ' + (row.pendingPrNumber || '')">
+                            {{ row.pendingPrQuantity | number:'1.2-2' }}
+                          </span>
+                        } @else {
+                          <span class="zero-dim">0.00</span>
+                        }
+                      </td>
+                      <td class="num-col font-bold" [class.val-shortage]="(row.additionalPrRequiredQuantity || 0) > 0">
+                        {{ (row.additionalPrRequiredQuantity !== undefined ? row.additionalPrRequiredQuantity : row.shortageQuantity) | number:'1.2-2' }}
+                      </td>
+                      <td class="num-col input-col">
+                        <input
+                          type="number"
+                          class="fluent-input p-inputtext-sm order-qty-input"
+                          [ngModel]="row.orderQuantity"
+                          (ngModelChange)="onQuantityChange(idx, $event)"
+                          min="0"
+                          step="0.01"
+                          [disabled]="isSubmitting()"
+                        />
+                        @if (row.hasValidationError) {
+                          <span class="cell-err-msg">{{ row.validationMessage }}</span>
+                        }
+                      </td>
+                      <td class="num-col">{{ (row.estimatedUnitPrice || 0) | currency }}</td>
+                      <td class="num-col font-bold">{{ row.lineTotal | currency }}</td>
+                      <td>
+                        @if (row.hasShortage) {
+                          <span class="badge badge-deficit">Shortage</span>
+                        } @else {
+                          <span class="badge badge-adequate">Adequate</span>
+                        }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Review Grid Action Bar -->
+            <div class="grid-actions-bar">
+              <div class="action-summary">
+                <span class="summary-item">Selected: <strong>{{ selectedLinesCount() }}</strong></span>
+                <span class="summary-item">Total Units: <strong>{{ totalSelectedQuantity() | number:'1.2-2' }}</strong></span>
+                <span class="summary-item">Est. Spend: <strong class="spend-highlight">{{ totalEstimatedSpend() | currency }}</strong></span>
+              </div>
+              <div class="action-buttons">
+                @if (canCreatePr()) {
+                  <button
+                    type="button"
+                    class="erp-button erp-button-primary"
+                    [disabled]="selectedLinesCount() === 0 || isSubmitting()"
+                    (click)="openConfirmDialog()"
+                  >
+                    <i class="pi pi-shopping-cart"></i>
+                    <span>Create Draft Purchase Requisition</span>
+                  </button>
+                }
+              </div>
+            </div>
+          }
+        </div>
+      }
+    }
+
+    <!-- Execution History Detail Dialog -->
+    <p-dialog
+      header="Replenishment Execution Details"
+      [visible]="historyDetailDialogVisible()"
+      (visibleChange)="historyDetailDialogVisible.set($event)"
+      [modal]="true"
+      [style]="{ width: '850px', maxWidth: '95vw' }"
+    >
+      @if (historyDetailLoading()) {
+        <app-loading-state message="Loading execution run breakdown..."></app-loading-state>
+      } @else if (selectedHistoryDetail(); as detail) {
+        <div class="history-detail-body">
+          <!-- Metadata Grid -->
+          <div class="detail-meta-grid">
+            <div class="meta-card">
+              <span class="meta-label">Run Reference</span>
+              <span class="meta-value font-mono font-bold">{{ detail.runReference }}</span>
+            </div>
+            <div class="meta-card">
+              <span class="meta-label">Executed At</span>
+              <span class="meta-value">{{ detail.executedAt | date:'medium' }}</span>
+            </div>
+            <div class="meta-card">
+              <span class="meta-label">Executed By</span>
+              <span class="meta-value">{{ detail.executedByUserName }}</span>
+            </div>
+            <div class="meta-card">
+              <span class="meta-label">Method</span>
+              <span class="meta-value">{{ detail.assessmentMethodName }}</span>
+            </div>
+            <div class="meta-card">
+              <span class="meta-label">Facility</span>
+              <span class="meta-value">{{ detail.warehouseName || detail.warehouseCode || 'Scope Facility' }}</span>
+            </div>
+            <div class="meta-card">
+              <span class="meta-label">Assessment Outcome</span>
+              <span class="meta-value" [class.text-success]="detail.assessmentOutcome === 'Completed'" [class.text-danger]="detail.assessmentOutcome === 'Failed'">
+                {{ detail.assessmentOutcome }}
+              </span>
+            </div>
+            <div class="meta-card">
+              <span class="meta-label">Draft PR Outcome</span>
+              <span class="meta-value font-bold" [class.text-primary]="detail.draftPrOutcome === 'PR Created'">
+                {{ detail.draftPrOutcome }}
+              </span>
+            </div>
+            <div class="meta-card">
+              <span class="meta-label">PR Number</span>
+              <span class="meta-value font-mono">
+                @if (detail.purchaseRequisitionNumber) {
+                  <code>{{ detail.purchaseRequisitionNumber }}</code>
+                } @else {
+                  -
+                }
+              </span>
+            </div>
+          </div>
+
+          <!-- Comments / Failure Details -->
+          @if (detail.comments) {
+            <div class="detail-comments-box">
+              <i class="pi pi-info-circle"></i>
+              <span>{{ detail.comments }}</span>
+            </div>
+          }
+
+          <!-- Assessed Lines Snapshot -->
+          @if (detail.lines && detail.lines.length > 0) {
+            <h4 class="section-title">Assessed Products ({{ detail.lines.length }} Items)</h4>
+            <div class="table-responsive detail-table-wrap">
+              <table class="erp-table detail-table">
+                <thead>
+                  <tr>
+                    <th>Product</th>
+                    <th class="num-col">Demand</th>
+                    <th class="num-col">Eligible On-Hand</th>
+                    <th class="num-col">Allocated</th>
+                    <th class="num-col">Quarantine</th>
+                    <th class="num-col">PO Supply</th>
+                    <th class="num-col">Net Available</th>
+                    <th class="num-col">Shortage</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (l of detail.lines; track l.productId) {
+                    <tr>
+                      <td>
+                        <strong>{{ l.productCode }}</strong> - {{ l.productName }}
+                      </td>
+                      <td class="num-col">{{ l.requiredQuantity | number:'1.2-2' }}</td>
+                      <td class="num-col">{{ l.eligibleOnHandQuantity | number:'1.2-2' }}</td>
+                      <td class="num-col">{{ l.quantityAllocated | number:'1.2-2' }}</td>
+                      <td class="num-col">{{ l.quantityQuarantine | number:'1.2-2' }}</td>
+                      <td class="num-col">{{ l.quantityOnOrder | number:'1.2-2' }}</td>
+                      <td class="num-col">{{ l.netAvailableStock | number:'1.2-2' }}</td>
+                      <td class="num-col font-bold" [class.text-danger]="l.shortageQuantity > 0">{{ l.shortageQuantity | number:'1.2-2' }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+
+          <!-- Created PR Lines Snapshot -->
+          @if (detail.createdPrLines && detail.createdPrLines.length > 0) {
+            <h4 class="section-title">Requisitioned Lines ({{ detail.createdPrLines.length }} Items)</h4>
+            <div class="table-responsive detail-table-wrap">
+              <table class="erp-table detail-table">
+                <thead>
+                  <tr>
+                    <th>Product</th>
+                    <th class="num-col">Order Quantity</th>
+                    <th class="num-col">Unit Price</th>
+                    <th class="num-col">Line Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (prLine of detail.createdPrLines; track prLine.requisitionItemId) {
+                    <tr>
+                      <td><strong>{{ prLine.productCode }}</strong> - {{ prLine.productName }}</td>
+                      <td class="num-col">{{ prLine.quantity | number:'1.2-2' }} {{ prLine.unitOfMeasure }}</td>
+                      <td class="num-col">{{ prLine.estimatedUnitPrice | currency }}</td>
+                      <td class="num-col font-bold">{{ prLine.lineTotal | currency }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        </div>
+      }
+      <div class="dialog-footer">
+        @if (selectedHistoryDetail()?.purchaseRequisitionId) {
+          <button
+            type="button"
+            class="erp-button erp-button-primary"
+            (click)="inspectRequisition(selectedHistoryDetail()!.purchaseRequisitionId!)"
+          >
+            <i class="pi pi-external-link"></i>
+            <span>Open in Procurement</span>
+          </button>
+        }
+        <button
+          type="button"
+          class="erp-button erp-button-secondary"
+          (click)="historyDetailDialogVisible.set(false)"
+        >
+          Close
+        </button>
+      </div>
+    </p-dialog>
 
     <!-- Confirmation Dialog: Batch PR Creation -->
     <p-dialog

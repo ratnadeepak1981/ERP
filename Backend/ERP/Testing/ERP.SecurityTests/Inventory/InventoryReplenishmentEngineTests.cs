@@ -918,9 +918,12 @@ public class InventoryReplenishmentEngineTests : IClassFixture<TestSecurityFixtu
 
         await db.SaveChangesAsync();
 
-        // NetAvailableStock = 30 on-hand + 15 on-order = 45 units
-        // Outstanding Confirmed Demand = 100 - 20 = 80 units
-        // Expected Shortage = max(0, 80 - 45) = 35 units
+        // Under Simplified Formula:
+        // Physical on-hand = 30 units (selected warehouse)
+        // Confirmed demand = 100 - 20 (dispatched) = 80 units
+        // Approved PO supply (15 units) is IGNORED for ConfirmedSalesOrder method
+        // NetAvailableStock = 30 on-hand
+        // Expected Shortage = max(0, 80 - 30) = 50 units
         var request = new ReplenishmentAssessmentRequest
         {
             WarehouseId = warehouse.WarehouseId,
@@ -937,11 +940,13 @@ public class InventoryReplenishmentEngineTests : IClassFixture<TestSecurityFixtu
         Assert.Equal(product.ProductId, line.ProductId);
         Assert.Equal(80m, line.RequiredQuantity);
         Assert.Equal(30m, line.QuantityOnHand);
-        Assert.Equal(15m, line.QuantityOnOrder);
-        Assert.Equal(45m, line.NetAvailableStock);
-        Assert.Equal(45m, line.StockPosition);
-        Assert.Equal(35m, line.ShortageQuantity);
+        Assert.Equal(0m, line.QuantityOnOrder);
+        Assert.Equal(30m, line.NetAvailableStock);
+        Assert.Equal(30m, line.StockPosition);
+        Assert.Equal(50m, line.ShortageQuantity);
         Assert.True(line.HasShortage);
+        Assert.Equal(0m, line.PendingPrQuantity);
+        Assert.Equal(50m, line.AdditionalPrRequiredQuantity);
     }
 
     [Fact]
@@ -1173,6 +1178,109 @@ public class InventoryReplenishmentEngineTests : IClassFixture<TestSecurityFixtu
         Assert.Equal(1900m, prInDb.TotalAmount);
     }
 
+    [Fact]
+    public async Task TwoList_GetPendingRequirementsAsync_ReturnsSalesOrdersAndFacilityPlanningTriggers()
+    {
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var branchId = TestConstants.BranchA1Id;
+
+        using var scope = _fixture.Services.CreateScope();
+        var engine = scope.ServiceProvider.GetRequiredService<IInventoryReplenishmentEngine>();
+
+        var requirements = await engine.GetPendingRequirementsAsync(tenantId, companyId, branchId);
+
+        Assert.NotNull(requirements);
+        Assert.NotEmpty(requirements);
+
+        // Verify all 4 assessment methods can be surfaced
+        var methods = requirements.Select(r => r.AssessmentMethod).Distinct().ToList();
+        Assert.Contains(ReplenishmentAssessmentMethod.ReorderLevel, methods);
+        Assert.Contains(ReplenishmentAssessmentMethod.MinimumStock, methods);
+        Assert.Contains(ReplenishmentAssessmentMethod.MaximumStock, methods);
+    }
+
+    [Fact]
+    public async Task TwoList_AssessStockAsync_RecordsAuditRecord_AccessibleViaHistoryAndDetail()
+    {
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var branchId = TestConstants.BranchA1Id;
+
+        using var scope = _fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DomainDbContext>();
+        var engine = scope.ServiceProvider.GetRequiredService<IInventoryReplenishmentEngine>();
+
+        var (wh, loc, cat, product) = await SetupWarehouseAndProductAsync(db, tenantId, companyId, branchId, TrackingMode.None);
+
+        var request = new ReplenishmentAssessmentRequest
+        {
+            WarehouseId = wh.WarehouseId,
+            Method = ReplenishmentAssessmentMethod.MinimumStock,
+            Items = new List<ReplenishmentItemDemandDto>
+            {
+                new() { ProductId = product.ProductId, RequiredQuantity = 25m }
+            }
+        };
+
+        var assessResult = await engine.AssessStockAsync(tenantId, companyId, branchId, request, Guid.NewGuid(), "test_user");
+        Assert.NotNull(assessResult);
+
+        var history = await engine.GetExecutionHistoryAsync(tenantId, companyId, branchId);
+        Assert.NotNull(history);
+        Assert.NotEmpty(history);
+
+        var latestRun = history.FirstOrDefault(h => h.WarehouseId == wh.WarehouseId);
+        Assert.NotNull(latestRun);
+        Assert.Equal("Stock Adequate", latestRun.AssessmentOutcome);
+        Assert.Equal(wh.WarehouseId, latestRun.WarehouseId);
+
+        var detail = await engine.GetExecutionDetailAsync(tenantId, companyId, branchId, latestRun.RunId);
+        Assert.NotNull(detail);
+        Assert.Equal(latestRun.RunReference, detail.RunReference);
+        Assert.NotEmpty(detail.Lines);
+    }
+
+    [Fact]
+    public async Task TwoList_Endpoints_RequirementsAndHistory_RequireInventoryView()
+    {
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var branchId = TestConstants.BranchA1Id;
+
+        // User without INVENTORY.VIEW
+        var unauthorizedClient = _fixture.CreateAuthenticatedClient(
+            userId: Guid.NewGuid(),
+            username: "no_view_user",
+            tenantId: tenantId,
+            roles: new[] { "NO_ACCESS" },
+            permissions: new string[0]);
+
+        var reqForbidden = await unauthorizedClient.GetAsync(
+            $"/api/companies/{companyId}/branches/{branchId}/inventory/replenishment/requirements");
+        Assert.Equal(HttpStatusCode.Forbidden, reqForbidden.StatusCode);
+
+        var histForbidden = await unauthorizedClient.GetAsync(
+            $"/api/companies/{companyId}/branches/{branchId}/inventory/replenishment/history");
+        Assert.Equal(HttpStatusCode.Forbidden, histForbidden.StatusCode);
+
+        // User with INVENTORY.VIEW
+        var viewClient = _fixture.CreateAuthenticatedClient(
+            userId: TestConstants.BranchUserA1Id,
+            username: "viewer",
+            tenantId: tenantId,
+            roles: new[] { "INVENTORY_VIEWER" },
+            permissions: new[] { "INVENTORY.VIEW" });
+
+        var reqOk = await viewClient.GetAsync(
+            $"/api/companies/{companyId}/branches/{branchId}/inventory/replenishment/requirements");
+        Assert.Equal(HttpStatusCode.OK, reqOk.StatusCode);
+
+        var histOk = await viewClient.GetAsync(
+            $"/api/companies/{companyId}/branches/{branchId}/inventory/replenishment/history");
+        Assert.Equal(HttpStatusCode.OK, histOk.StatusCode);
+    }
+
     private static async Task<(Warehouse Warehouse, WarehouseLocation Location, Category Category, Product Product)>
         SetupWarehouseAndProductAsync(DomainDbContext db, Guid tenantId, Guid companyId, Guid branchId, TrackingMode trackingMode)
     {
@@ -1202,6 +1310,727 @@ public class InventoryReplenishmentEngineTests : IClassFixture<TestSecurityFixtu
         await db.SaveChangesAsync();
         return (wh, loc, cat, product);
     }
+
+    #region Simplified Sales Order Replenishment Tests
+
+    [Fact]
+    public async Task SimplifiedFormula_ShortageCalculation_IgnoresQuarantineAllocatedExpiredAndPo()
+    {
+        // Scenario 1:
+        // Confirmed SO: 500, Dispatched: 0
+        // Physical on-hand: 100
+        // Quarantine: 20, Allocated: 15, Expired batch: 10, Approved PO: 50
+        // Formula: Shortage = MAX(0, 500 - 0 - 100) = 400.
+        // Verifies quarantine, allocated, expired, and PO quantities are strictly ignored.
+        using var scope = _fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<DomainDbContext>();
+        var engine = sp.GetRequiredService<IInventoryReplenishmentEngine>();
+
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var branchId = TestConstants.BranchA1Id;
+
+        var (warehouse, loc, _, product) = await SetupWarehouseAndProductAsync(
+            db, tenantId, companyId, branchId, TrackingMode.None);
+
+        var customer = await db.Customers.FirstOrDefaultAsync(c => c.TenantId == tenantId)
+            ?? Customer.Create(tenantId, $"CUST-{Guid.NewGuid():N}"[..12], "Customer Simplified 1", customerId: TestConstants.CustomerAlphaId);
+        if (db.Entry(customer).State == EntityState.Detached) db.Customers.Add(customer);
+
+        // Confirmed SO for 500 units
+        var order = new SalesOrder
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            CompanyId = companyId,
+            BranchId = branchId,
+            CustomerId = customer.CustomerId,
+            OrderNumber = $"SO-SIMP1-{Guid.NewGuid():N}"[..20].ToUpperInvariant(),
+            OrderDate = DateTime.UtcNow,
+            Status = SalesOrderStatus.Confirmed,
+            TotalAmount = 10000m,
+            IsActive = true,
+            Items = new List<SalesOrderItem>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    ProductId = product.ProductId,
+                    Quantity = 500m,
+                    UnitPrice = 20m,
+                    LineTotal = 10000m,
+                    IsActive = true
+                }
+            }
+        };
+        db.SalesOrders.Add(order);
+
+        // On-hand balance = 100 units
+        var balance = InventoryBalance.Create(tenantId, warehouse.WarehouseId, loc.WarehouseLocationId, product.ProductId);
+        balance.ApplyOnHandChange(100m);
+        balance.ApplyAllocationChange(15m); // allocated 15
+        balance.ApplyQuarantineChange(20m); // quarantine 20
+        db.InventoryBalances.Add(balance);
+
+        // Approved PO for 50 units
+        var po = PurchaseOrder.Create(
+            tenantId, companyId, branchId, $"PO-SIMP1-{Guid.NewGuid():N}"[..12],
+            DateTime.UtcNow, TestConstants.SupplierAlphaId, TestConstants.TenantUserAlphaId);
+        po.AddItem(product.ProductId, 50m, 10m, product.UnitOfMeasureId);
+        po.Submit();
+        po.Approve();
+        db.PurchaseOrders.Add(po);
+
+        await db.SaveChangesAsync();
+
+        var request = new ReplenishmentAssessmentRequest
+        {
+            WarehouseId = warehouse.WarehouseId,
+            Method = ReplenishmentAssessmentMethod.ConfirmedSalesOrder,
+            SalesOrderId = order.Id
+        };
+
+        var result = await engine.AssessStockAsync(tenantId, companyId, branchId, request);
+
+        Assert.NotNull(result);
+        var line = Assert.Single(result.Lines);
+        Assert.Equal(500m, line.RequiredQuantity);
+        Assert.Equal(100m, line.QuantityOnHand);
+        Assert.Equal(0m, line.QuantityAllocated);
+        Assert.Equal(0m, line.QuantityQuarantine);
+        Assert.Equal(0m, line.ExpiredQuantity);
+        Assert.Equal(0m, line.QuantityOnOrder);
+        Assert.Equal(100m, line.NetAvailableStock);
+        Assert.Equal(400m, line.ShortageQuantity);
+        Assert.True(line.HasShortage);
+        Assert.Equal(0m, line.PendingPrQuantity);
+        Assert.Equal(400m, line.AdditionalPrRequiredQuantity);
+    }
+
+    [Fact]
+    public async Task DraftPrQuantity_UsesAdditionalPrRequiredQuantity_WhenPendingPrZero()
+    {
+        // Scenario 2:
+        // Shortage 400, Pending PR 0 -> Create Draft PR for 400.
+        using var scope = _fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<DomainDbContext>();
+        var engine = sp.GetRequiredService<IInventoryReplenishmentEngine>();
+
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var branchId = TestConstants.BranchA1Id;
+
+        var (warehouse, loc, _, product) = await SetupWarehouseAndProductAsync(
+            db, tenantId, companyId, branchId, TrackingMode.None);
+
+        var customer = await db.Customers.FirstOrDefaultAsync(c => c.TenantId == tenantId)
+            ?? Customer.Create(tenantId, $"CUST-{Guid.NewGuid():N}"[..12], "Customer Simplified 2", customerId: TestConstants.CustomerAlphaId);
+        if (db.Entry(customer).State == EntityState.Detached) db.Customers.Add(customer);
+
+        var order = new SalesOrder
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            CompanyId = companyId,
+            BranchId = branchId,
+            CustomerId = customer.CustomerId,
+            OrderNumber = $"SO-SIMP2-{Guid.NewGuid():N}"[..20].ToUpperInvariant(),
+            OrderDate = DateTime.UtcNow,
+            Status = SalesOrderStatus.Confirmed,
+            TotalAmount = 8000m,
+            IsActive = true,
+            Items = new List<SalesOrderItem>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    ProductId = product.ProductId,
+                    Quantity = 500m,
+                    UnitPrice = 20m,
+                    LineTotal = 10000m,
+                    IsActive = true
+                }
+            }
+        };
+        db.SalesOrders.Add(order);
+
+        // On-hand balance = 100 -> Shortage = 400
+        var balance = InventoryBalance.Create(tenantId, warehouse.WarehouseId, loc.WarehouseLocationId, product.ProductId);
+        balance.ApplyOnHandChange(100m);
+        db.InventoryBalances.Add(balance);
+        await db.SaveChangesAsync();
+
+        var prRequest = new CreateReplenishmentPrRequest
+        {
+            WarehouseId = warehouse.WarehouseId,
+            SourceType = ReplenishmentSourceType.SalesOrder,
+            SourceEntityId = order.Id,
+            SourceReference = order.OrderNumber,
+            Items = new List<ReplenishmentPrLineRequest>
+            {
+                new() { ProductId = product.ProductId, UnitOfMeasureId = product.UnitOfMeasureId }
+            }
+        };
+
+        var prResult = await engine.CreateDraftPurchaseRequisitionAsync(
+            tenantId, companyId, branchId, prRequest, TestConstants.TenantUserAlphaId, "Test User");
+
+        Assert.NotNull(prResult);
+        Assert.Equal("Draft", prResult.Status);
+        Assert.False(prResult.IsReused);
+        var item = Assert.Single(prResult.Items);
+        Assert.Equal(400m, item.ShortageQuantity);
+        Assert.Equal(400m, item.RequisitionQuantity);
+    }
+
+    [Fact]
+    public async Task DraftPrQuantity_UsesAdditionalPrRequiredQuantity_WhenPartialPendingPrExists()
+    {
+        // Scenario 3:
+        // Shortage 400, Pending PR 200 -> Create Draft PR for 200.
+        using var scope = _fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<DomainDbContext>();
+        var engine = sp.GetRequiredService<IInventoryReplenishmentEngine>();
+
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var branchId = TestConstants.BranchA1Id;
+
+        var (warehouse, loc, _, product) = await SetupWarehouseAndProductAsync(
+            db, tenantId, companyId, branchId, TrackingMode.None);
+
+        var customer = await db.Customers.FirstOrDefaultAsync(c => c.TenantId == tenantId)
+            ?? Customer.Create(tenantId, $"CUST-{Guid.NewGuid():N}"[..12], "Customer Simplified 3", customerId: TestConstants.CustomerAlphaId);
+        if (db.Entry(customer).State == EntityState.Detached) db.Customers.Add(customer);
+
+        var order = new SalesOrder
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            CompanyId = companyId,
+            BranchId = branchId,
+            CustomerId = customer.CustomerId,
+            OrderNumber = $"SO-SIMP3-{Guid.NewGuid():N}"[..20].ToUpperInvariant(),
+            OrderDate = DateTime.UtcNow,
+            Status = SalesOrderStatus.Confirmed,
+            TotalAmount = 10000m,
+            IsActive = true,
+            Items = new List<SalesOrderItem>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    ProductId = product.ProductId,
+                    Quantity = 500m,
+                    UnitPrice = 20m,
+                    LineTotal = 10000m,
+                    IsActive = true
+                }
+            }
+        };
+        db.SalesOrders.Add(order);
+
+        // On-hand balance = 100 -> Shortage = 400
+        var balance = InventoryBalance.Create(tenantId, warehouse.WarehouseId, loc.WarehouseLocationId, product.ProductId);
+        balance.ApplyOnHandChange(100m);
+        db.InventoryBalances.Add(balance);
+
+        // Pre-existing active Draft PR for 200 units linked to this Sales Order
+        var existingPr = PurchaseRequisition.Create(
+            tenantId, companyId, branchId, $"PR-EXIST-{Guid.NewGuid():N}"[..16].ToUpperInvariant(),
+            TestConstants.TenantUserAlphaId,
+            DateTime.UtcNow, DateTime.UtcNow.AddDays(7),
+            $"[Source:SalesOrder:{order.Id}] Stock replenishment for warehouse");
+        existingPr.AddItem(product.ProductId, 200m, 20m, product.UnitOfMeasureId);
+        db.PurchaseRequisitions.Add(existingPr);
+
+        await db.SaveChangesAsync();
+
+        // Step 1: Verify AssessStockAsync returns Shortage = 400, Pending PR = 200, Additional PR Required = 200
+        var assessReq = new ReplenishmentAssessmentRequest
+        {
+            WarehouseId = warehouse.WarehouseId,
+            Method = ReplenishmentAssessmentMethod.ConfirmedSalesOrder,
+            SalesOrderId = order.Id
+        };
+
+        var assessResult = await engine.AssessStockAsync(tenantId, companyId, branchId, assessReq);
+        Assert.NotNull(assessResult);
+        var line = Assert.Single(assessResult.Lines);
+        Assert.Equal(400m, line.ShortageQuantity);
+        Assert.Equal(200m, line.PendingPrQuantity);
+        Assert.True(line.HasPendingPr);
+        Assert.Equal(existingPr.Id, line.PendingPrId);
+        Assert.Equal(existingPr.RequisitionNumber, line.PendingPrNumber);
+        Assert.Equal(200m, line.AdditionalPrRequiredQuantity);
+
+        // Step 2: Create PR -> Must create for AdditionalPrRequiredQuantity = 200
+        var prRequest = new CreateReplenishmentPrRequest
+        {
+            WarehouseId = warehouse.WarehouseId,
+            SourceType = ReplenishmentSourceType.SalesOrder,
+            SourceEntityId = order.Id,
+            SourceReference = order.OrderNumber,
+            Items = new List<ReplenishmentPrLineRequest>
+            {
+                new() { ProductId = product.ProductId, UnitOfMeasureId = product.UnitOfMeasureId }
+            }
+        };
+
+        var prResult = await engine.CreateDraftPurchaseRequisitionAsync(
+            tenantId, companyId, branchId, prRequest, TestConstants.TenantUserAlphaId, "Test User");
+
+        Assert.NotNull(prResult);
+        Assert.Equal("Draft", prResult.Status);
+        Assert.False(prResult.IsReused);
+        var item = Assert.Single(prResult.Items);
+        Assert.Equal(400m, item.ShortageQuantity);
+        Assert.Equal(200m, item.RequisitionQuantity);
+    }
+
+    [Fact]
+    public async Task Reassessment_PreventsDuplicatePrCreation_WhenFullyCovered()
+    {
+        // Scenario 4:
+        // Shortage 400, Pending PR 400 (or 500) -> Additional PR Required = 0 -> Do not create another PR.
+        using var scope = _fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<DomainDbContext>();
+        var engine = sp.GetRequiredService<IInventoryReplenishmentEngine>();
+
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var branchId = TestConstants.BranchA1Id;
+
+        var (warehouse, loc, _, product) = await SetupWarehouseAndProductAsync(
+            db, tenantId, companyId, branchId, TrackingMode.None);
+
+        var customer = await db.Customers.FirstOrDefaultAsync(c => c.TenantId == tenantId)
+            ?? Customer.Create(tenantId, $"CUST-{Guid.NewGuid():N}"[..12], "Customer Simplified 4", customerId: TestConstants.CustomerAlphaId);
+        if (db.Entry(customer).State == EntityState.Detached) db.Customers.Add(customer);
+
+        var order = new SalesOrder
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            CompanyId = companyId,
+            BranchId = branchId,
+            CustomerId = customer.CustomerId,
+            OrderNumber = $"SO-SIMP4-{Guid.NewGuid():N}"[..20].ToUpperInvariant(),
+            OrderDate = DateTime.UtcNow,
+            Status = SalesOrderStatus.Confirmed,
+            TotalAmount = 10000m,
+            IsActive = true,
+            Items = new List<SalesOrderItem>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    ProductId = product.ProductId,
+                    Quantity = 500m,
+                    UnitPrice = 20m,
+                    LineTotal = 10000m,
+                    IsActive = true
+                }
+            }
+        };
+        db.SalesOrders.Add(order);
+
+        // On-hand balance = 100 -> Shortage = 400
+        var balance = InventoryBalance.Create(tenantId, warehouse.WarehouseId, loc.WarehouseLocationId, product.ProductId);
+        balance.ApplyOnHandChange(100m);
+        db.InventoryBalances.Add(balance);
+
+        // Pre-existing active PR fully covering the shortage (400 units)
+        var existingPr = PurchaseRequisition.Create(
+            tenantId, companyId, branchId, $"PR-COV-{Guid.NewGuid():N}"[..16].ToUpperInvariant(),
+            TestConstants.TenantUserAlphaId,
+            DateTime.UtcNow, DateTime.UtcNow.AddDays(7),
+            $"[Source:SalesOrder:{order.Id}] Stock replenishment for warehouse");
+        existingPr.AddItem(product.ProductId, 400m, 20m, product.UnitOfMeasureId);
+        db.PurchaseRequisitions.Add(existingPr);
+
+        await db.SaveChangesAsync();
+
+        // Assess stock: Shortage = 400, Pending PR = 400, Additional PR Required = 0
+        var assessReq = new ReplenishmentAssessmentRequest
+        {
+            WarehouseId = warehouse.WarehouseId,
+            Method = ReplenishmentAssessmentMethod.ConfirmedSalesOrder,
+            SalesOrderId = order.Id
+        };
+
+        var assessResult = await engine.AssessStockAsync(tenantId, companyId, branchId, assessReq);
+        Assert.NotNull(assessResult);
+        var line = Assert.Single(assessResult.Lines);
+        Assert.Equal(400m, line.ShortageQuantity);
+        Assert.Equal(400m, line.PendingPrQuantity);
+        Assert.Equal(0m, line.AdditionalPrRequiredQuantity);
+
+        // Attempt to create PR -> Should return existing PR (isReused: true) and NOT create a new PR
+        int prCountBefore = await db.PurchaseRequisitions.CountAsync(pr => pr.TenantId == tenantId && pr.CompanyId == companyId);
+
+        var prRequest = new CreateReplenishmentPrRequest
+        {
+            WarehouseId = warehouse.WarehouseId,
+            SourceType = ReplenishmentSourceType.SalesOrder,
+            SourceEntityId = order.Id,
+            SourceReference = order.OrderNumber,
+            Items = new List<ReplenishmentPrLineRequest>
+            {
+                new() { ProductId = product.ProductId, UnitOfMeasureId = product.UnitOfMeasureId }
+            }
+        };
+
+        var prResult = await engine.CreateDraftPurchaseRequisitionAsync(
+            tenantId, companyId, branchId, prRequest, TestConstants.TenantUserAlphaId, "Test User");
+
+        Assert.NotNull(prResult);
+        Assert.True(prResult.IsReused);
+        Assert.Equal(existingPr.Id, prResult.RequisitionId);
+
+        int prCountAfter = await db.PurchaseRequisitions.CountAsync(pr => pr.TenantId == tenantId && pr.CompanyId == companyId);
+        Assert.Equal(prCountBefore, prCountAfter); // Zero duplicate PRs created
+    }
+
+    [Fact]
+    public async Task CancelledPr_IsExcludedFromPendingQuantity()
+    {
+        // Scenario 5:
+        // Cancelled PR -> Exclude from PendingPrQuantity.
+        // Shortage 400, Cancelled PR 400 -> Pending PR = 0, Additional PR Required = 400 -> Create new Draft PR for 400.
+        using var scope = _fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<DomainDbContext>();
+        var engine = sp.GetRequiredService<IInventoryReplenishmentEngine>();
+
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var branchId = TestConstants.BranchA1Id;
+
+        var (warehouse, loc, _, product) = await SetupWarehouseAndProductAsync(
+            db, tenantId, companyId, branchId, TrackingMode.None);
+
+        var customer = await db.Customers.FirstOrDefaultAsync(c => c.TenantId == tenantId)
+            ?? Customer.Create(tenantId, $"CUST-{Guid.NewGuid():N}"[..12], "Customer Simplified 5", customerId: TestConstants.CustomerAlphaId);
+        if (db.Entry(customer).State == EntityState.Detached) db.Customers.Add(customer);
+
+        var order = new SalesOrder
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            CompanyId = companyId,
+            BranchId = branchId,
+            CustomerId = customer.CustomerId,
+            OrderNumber = $"SO-SIMP5-{Guid.NewGuid():N}"[..20].ToUpperInvariant(),
+            OrderDate = DateTime.UtcNow,
+            Status = SalesOrderStatus.Confirmed,
+            TotalAmount = 10000m,
+            IsActive = true,
+            Items = new List<SalesOrderItem>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    ProductId = product.ProductId,
+                    Quantity = 500m,
+                    UnitPrice = 20m,
+                    LineTotal = 10000m,
+                    IsActive = true
+                }
+            }
+        };
+        db.SalesOrders.Add(order);
+
+        // On-hand = 100 -> Shortage = 400
+        var balance = InventoryBalance.Create(tenantId, warehouse.WarehouseId, loc.WarehouseLocationId, product.ProductId);
+        balance.ApplyOnHandChange(100m);
+        db.InventoryBalances.Add(balance);
+
+        // Add a CANCELLED PR referencing this Sales Order
+        var cancelledPr = PurchaseRequisition.Create(
+            tenantId, companyId, branchId, $"PR-CAN-{Guid.NewGuid():N}"[..16].ToUpperInvariant(),
+            TestConstants.TenantUserAlphaId,
+            DateTime.UtcNow, DateTime.UtcNow.AddDays(7),
+            $"[Source:SalesOrder:{order.Id}] Stock replenishment for warehouse");
+        cancelledPr.AddItem(product.ProductId, 400m, 20m, product.UnitOfMeasureId);
+        cancelledPr.Cancel();
+        db.PurchaseRequisitions.Add(cancelledPr);
+
+        await db.SaveChangesAsync();
+
+        // Assess: Cancelled PR must be excluded -> Pending PR = 0, Additional PR Required = 400
+        var assessReq = new ReplenishmentAssessmentRequest
+        {
+            WarehouseId = warehouse.WarehouseId,
+            Method = ReplenishmentAssessmentMethod.ConfirmedSalesOrder,
+            SalesOrderId = order.Id
+        };
+
+        var assessResult = await engine.AssessStockAsync(tenantId, companyId, branchId, assessReq);
+        Assert.NotNull(assessResult);
+        var line = Assert.Single(assessResult.Lines);
+        Assert.Equal(400m, line.ShortageQuantity);
+        Assert.Equal(0m, line.PendingPrQuantity);
+        Assert.False(line.HasPendingPr);
+        Assert.Equal(400m, line.AdditionalPrRequiredQuantity);
+
+        // Create new Draft PR -> Must succeed and create a fresh PR for 400
+        var prRequest = new CreateReplenishmentPrRequest
+        {
+            WarehouseId = warehouse.WarehouseId,
+            SourceType = ReplenishmentSourceType.SalesOrder,
+            SourceEntityId = order.Id,
+            SourceReference = order.OrderNumber,
+            Items = new List<ReplenishmentPrLineRequest>
+            {
+                new() { ProductId = product.ProductId, UnitOfMeasureId = product.UnitOfMeasureId }
+            }
+        };
+
+        var prResult = await engine.CreateDraftPurchaseRequisitionAsync(
+            tenantId, companyId, branchId, prRequest, TestConstants.TenantUserAlphaId, "Test User");
+
+        Assert.NotNull(prResult);
+        Assert.Equal("Draft", prResult.Status);
+        Assert.False(prResult.IsReused);
+        var item = Assert.Single(prResult.Items);
+        Assert.Equal(400m, item.ShortageQuantity);
+        Assert.Equal(400m, item.RequisitionQuantity);
+    }
+
+    [Fact]
+    public async Task WarehouseAndTenantIsolation_Preserved()
+    {
+        // Scenario 6:
+        // Stock in another warehouse or another tenant must NOT affect the assessed warehouse on-hand or shortage.
+        using var scope = _fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<DomainDbContext>();
+        var engine = sp.GetRequiredService<IInventoryReplenishmentEngine>();
+
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var branchId = TestConstants.BranchA1Id;
+
+        // Warehouse 1 (target warehouse)
+        var (warehouse1, loc1, _, product) = await SetupWarehouseAndProductAsync(
+            db, tenantId, companyId, branchId, TrackingMode.None);
+
+        // Warehouse 2 (same company, different warehouse)
+        var warehouse2 = Warehouse.Create(tenantId, $"WH-2-{Guid.NewGuid():N}"[..12], "Warehouse 2", companyId: companyId, branchId: branchId);
+        db.Warehouses.Add(warehouse2);
+        var loc2 = WarehouseLocation.Create(tenantId, warehouse2.WarehouseId, null, "LOC-W2", "Bin 2");
+        db.WarehouseLocations.Add(loc2);
+
+        // Stock in Warehouse 1: 100 units
+        var bal1 = InventoryBalance.Create(tenantId, warehouse1.WarehouseId, loc1.WarehouseLocationId, product.ProductId);
+        bal1.ApplyOnHandChange(100m);
+        db.InventoryBalances.Add(bal1);
+
+        // Stock in Warehouse 2: 1000 units (MUST NOT be used by warehouse 1 assessment!)
+        var bal2 = InventoryBalance.Create(tenantId, warehouse2.WarehouseId, loc2.WarehouseLocationId, product.ProductId);
+        bal2.ApplyOnHandChange(1000m);
+        db.InventoryBalances.Add(bal2);
+
+        var customer = await db.Customers.FirstOrDefaultAsync(c => c.TenantId == tenantId)
+            ?? Customer.Create(tenantId, $"CUST-{Guid.NewGuid():N}"[..12], "Customer Simplified 6", customerId: TestConstants.CustomerAlphaId);
+        if (db.Entry(customer).State == EntityState.Detached) db.Customers.Add(customer);
+
+        // Confirmed SO for 500 units
+        var order = new SalesOrder
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            CompanyId = companyId,
+            BranchId = branchId,
+            CustomerId = customer.CustomerId,
+            OrderNumber = $"SO-SIMP6-{Guid.NewGuid():N}"[..20].ToUpperInvariant(),
+            OrderDate = DateTime.UtcNow,
+            Status = SalesOrderStatus.Confirmed,
+            TotalAmount = 10000m,
+            IsActive = true,
+            Items = new List<SalesOrderItem>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    ProductId = product.ProductId,
+                    Quantity = 500m,
+                    UnitPrice = 20m,
+                    LineTotal = 10000m,
+                    IsActive = true
+                }
+            }
+        };
+        db.SalesOrders.Add(order);
+
+        await db.SaveChangesAsync();
+
+        // Assess Warehouse 1
+        var request1 = new ReplenishmentAssessmentRequest
+        {
+            WarehouseId = warehouse1.WarehouseId,
+            Method = ReplenishmentAssessmentMethod.ConfirmedSalesOrder,
+            SalesOrderId = order.Id
+        };
+
+        var result1 = await engine.AssessStockAsync(tenantId, companyId, branchId, request1);
+        Assert.NotNull(result1);
+        var line1 = Assert.Single(result1.Lines);
+        // Must strictly use Warehouse 1 on-hand (100), not Warehouse 2 (1000)
+        Assert.Equal(100m, line1.QuantityOnHand);
+        Assert.Equal(400m, line1.ShortageQuantity);
+        Assert.Equal(400m, line1.AdditionalPrRequiredQuantity);
+    }
+
+    [Fact]
+    public async Task ConfirmedSalesOrder_AutomaticDemandDiscovery_WithEmptyItems_DiscoversActualDemandWithoutArtificialQuantities()
+    {
+        // Verifies AssessStockAsync with Method = ConfirmedSalesOrder and Items = [] automatically discovers actual demand
+        // and does NOT produce artificial shortages of 10.
+        using var scope = _fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<DomainDbContext>();
+        var engine = sp.GetRequiredService<IInventoryReplenishmentEngine>();
+
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var branchId = TestConstants.BranchA2Id; // Branch A2 has distinct warehouse/orders
+
+        var (warehouse, loc, _, product) = await SetupWarehouseAndProductAsync(
+            db, tenantId, companyId, branchId, TrackingMode.None);
+
+        var customer = await db.Customers.FirstOrDefaultAsync(c => c.TenantId == tenantId)
+            ?? Customer.Create(tenantId, $"CUST-{Guid.NewGuid():N}"[..12], "Customer Auto 1", customerId: TestConstants.CustomerAlphaId);
+        if (db.Entry(customer).State == EntityState.Detached) db.Customers.Add(customer);
+
+        // Confirmed SO for product with quantity 75 assigned to branch A2
+        var order = new SalesOrder
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            CompanyId = companyId,
+            BranchId = branchId,
+            CustomerId = customer.CustomerId,
+            OrderNumber = $"SO-AUTO1-{Guid.NewGuid():N}"[..20].ToUpperInvariant(),
+            OrderDate = DateTime.UtcNow,
+            Status = SalesOrderStatus.Confirmed,
+            TotalAmount = 1500m,
+            IsActive = true,
+            Items = new List<SalesOrderItem>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    ProductId = product.ProductId,
+                    Quantity = 75m,
+                    UnitPrice = 20m,
+                    LineTotal = 1500m,
+                    IsActive = true
+                }
+            }
+        };
+        db.SalesOrders.Add(order);
+
+        // Physical on-hand = 25
+        var balance = InventoryBalance.Create(tenantId, warehouse.WarehouseId, loc.WarehouseLocationId, product.ProductId);
+        balance.ApplyOnHandChange(25m);
+        db.InventoryBalances.Add(balance);
+
+        await db.SaveChangesAsync();
+
+        // Request with Items = [] (no hardcoded items or quantities)
+        var request = new ReplenishmentAssessmentRequest
+        {
+            WarehouseId = warehouse.WarehouseId,
+            Method = ReplenishmentAssessmentMethod.ConfirmedSalesOrder,
+            Items = new List<ReplenishmentItemDemandDto>() // empty collection!
+        };
+
+        var result = await engine.AssessStockAsync(tenantId, companyId, branchId, request);
+
+        Assert.NotNull(result);
+        Assert.Equal(ReplenishmentAssessmentMethod.ConfirmedSalesOrder, result.Method);
+        var line = result.Lines.FirstOrDefault(l => l.ProductId == product.ProductId);
+        Assert.NotNull(line);
+        Assert.Equal(75m, line.RequiredQuantity); // Real demand from SO, not 10!
+        Assert.Equal(25m, line.QuantityOnHand);
+        Assert.Equal(50m, line.ShortageQuantity); // 75 - 25 = 50
+        Assert.Equal(50m, line.AdditionalPrRequiredQuantity);
+    }
+
+    [Fact]
+    public async Task ConfirmedSalesOrder_AutomaticDemandDiscovery_WhenSpecificOrderEvaluated_FiltersToThatOrder()
+    {
+        // When warehouse assesses a specific sales order with Items = [],
+        // only lines belonging to that order are returned.
+        using var scope = _fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<DomainDbContext>();
+        var engine = sp.GetRequiredService<IInventoryReplenishmentEngine>();
+
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var branchId = TestConstants.BranchA2Id;
+
+        var (warehouse, loc, _, product) = await SetupWarehouseAndProductAsync(
+            db, tenantId, companyId, branchId, TrackingMode.None);
+
+        var customer = await db.Customers.FirstOrDefaultAsync(c => c.TenantId == tenantId)
+            ?? Customer.Create(tenantId, $"CUST-{Guid.NewGuid():N}"[..12], "Customer Auto 2", customerId: TestConstants.CustomerAlphaId);
+        if (db.Entry(customer).State == EntityState.Detached) db.Customers.Add(customer);
+
+        var order = new SalesOrder
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            CompanyId = companyId,
+            BranchId = branchId,
+            CustomerId = customer.CustomerId,
+            OrderNumber = $"SO-SPEC-{Guid.NewGuid():N}"[..20].ToUpperInvariant(),
+            OrderDate = DateTime.UtcNow,
+            Status = SalesOrderStatus.Confirmed,
+            TotalAmount = 800m,
+            IsActive = true,
+            Items = new List<SalesOrderItem>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    ProductId = product.ProductId,
+                    Quantity = 40m,
+                    UnitPrice = 20m,
+                    LineTotal = 800m,
+                    IsActive = true
+                }
+            }
+        };
+        db.SalesOrders.Add(order);
+        await db.SaveChangesAsync();
+
+        var request = new ReplenishmentAssessmentRequest
+        {
+            WarehouseId = warehouse.WarehouseId,
+            Method = ReplenishmentAssessmentMethod.ConfirmedSalesOrder,
+            SalesOrderId = order.Id,
+            Items = new List<ReplenishmentItemDemandDto>()
+        };
+
+        var result = await engine.AssessStockAsync(tenantId, companyId, branchId, request);
+
+        Assert.NotNull(result);
+        var line = Assert.Single(result.Lines);
+        Assert.Equal(product.ProductId, line.ProductId);
+        Assert.Equal(40m, line.RequiredQuantity);
+        Assert.Equal(0m, line.QuantityOnHand);
+        Assert.Equal(40m, line.ShortageQuantity);
+    }
+
+    #endregion
 
     private class ApiResponse<T>
     {

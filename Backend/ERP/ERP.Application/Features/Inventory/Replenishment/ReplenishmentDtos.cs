@@ -65,6 +65,13 @@ public class ReplenishmentLineAssessmentDto
     public Guid? UnitOfMeasureId { get; set; }
     public string UnitOfMeasure { get; set; } = string.Empty;
     public decimal? EstimatedUnitPrice { get; set; }
+    public decimal ConfirmedSoQuantity { get; set; }
+    public decimal DispatchedQuantity { get; set; }
+    public decimal PendingPrQuantity { get; set; }
+    public decimal AdditionalPrRequiredQuantity { get; set; }
+    public bool HasPendingPr => PendingPrQuantity > 0;
+    public Guid? PendingPrId { get; set; }
+    public string? PendingPrNumber { get; set; }
 }
 
 public class ReplenishmentAssessmentResult

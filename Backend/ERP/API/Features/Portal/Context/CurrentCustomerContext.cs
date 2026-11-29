@@ -73,6 +73,7 @@ public class CurrentCustomerContext : ICurrentCustomerContext
             // Fallback resolution for unified login sessions
             if (UserId != Guid.Empty && TenantId != Guid.Empty)
             {
+                // 1. Direct match by ContactId == UserId
                 var customerId = _domainContext.CustomerContacts
                     .Where(cc => cc.TenantId == TenantId && cc.ContactId == UserId && cc.IsActive)
                     .Select(cc => cc.CustomerId)
@@ -81,6 +82,41 @@ public class CurrentCustomerContext : ICurrentCustomerContext
                 if (customerId != Guid.Empty)
                 {
                     return customerId;
+                }
+
+                // 2. Match human contact by email or username
+                var identityName = User?.FindFirstValue(ClaimTypes.Email)
+                    ?? User?.FindFirstValue(ClaimTypes.Name)
+                    ?? User?.Identity?.Name;
+
+                if (!string.IsNullOrWhiteSpace(identityName))
+                {
+                    var normalizedEmail = identityName.Trim().ToLowerInvariant();
+                    var contact = _domainContext.Contacts
+                        .FirstOrDefault(c => c.TenantId == TenantId && c.IsActive &&
+                                             (c.ContactId == UserId || (c.Email != null && c.Email.ToLower() == normalizedEmail)));
+
+                    if (contact != null)
+                    {
+                        var custIdFromContact = _domainContext.CustomerContacts
+                            .Where(cc => cc.TenantId == TenantId && cc.ContactId == contact.ContactId && cc.IsActive)
+                            .Select(cc => cc.CustomerId)
+                            .FirstOrDefault();
+
+                        if (custIdFromContact != Guid.Empty)
+                        {
+                            return custIdFromContact;
+                        }
+                    }
+
+                    // 3. Match customer company directly by email
+                    var directCustomer = _domainContext.Customers
+                        .FirstOrDefault(c => c.TenantId == TenantId && c.IsActive && c.Email != null && c.Email.ToLower() == normalizedEmail);
+
+                    if (directCustomer != null)
+                    {
+                        return directCustomer.CustomerId;
+                    }
                 }
             }
 
@@ -98,6 +134,31 @@ public class CurrentCustomerContext : ICurrentCustomerContext
                 return id;
             }
 
+            if (UserId != Guid.Empty && TenantId != Guid.Empty)
+            {
+                var directContact = _domainContext.Contacts
+                    .FirstOrDefault(c => c.TenantId == TenantId && c.ContactId == UserId && c.IsActive);
+                if (directContact != null)
+                {
+                    return directContact.ContactId;
+                }
+
+                var identityName = User?.FindFirstValue(ClaimTypes.Email)
+                    ?? User?.FindFirstValue(ClaimTypes.Name)
+                    ?? User?.Identity?.Name;
+
+                if (!string.IsNullOrWhiteSpace(identityName))
+                {
+                    var normalizedEmail = identityName.Trim().ToLowerInvariant();
+                    var contact = _domainContext.Contacts
+                        .FirstOrDefault(c => c.TenantId == TenantId && c.IsActive && c.Email != null && c.Email.ToLower() == normalizedEmail);
+                    if (contact != null)
+                    {
+                        return contact.ContactId;
+                    }
+                }
+            }
+
             return UserId;
         }
     }
@@ -112,7 +173,7 @@ public class CurrentCustomerContext : ICurrentCustomerContext
                 return portalType;
             }
 
-            if (Roles.Any(r => r.StartsWith("CUSTOMER_", StringComparison.OrdinalIgnoreCase) || r.Equals("Customer", StringComparison.OrdinalIgnoreCase)))
+            if (Roles.Any(r => r.Contains("CUSTOMER", StringComparison.OrdinalIgnoreCase) || r.Contains("Customer", StringComparison.OrdinalIgnoreCase)))
             {
                 return "CUSTOMER";
             }
@@ -123,13 +184,14 @@ public class CurrentCustomerContext : ICurrentCustomerContext
 
     public bool IsCustomer =>
         (string.Equals(PortalType, "CUSTOMER", StringComparison.OrdinalIgnoreCase) ||
-         Roles.Any(r => r.StartsWith("CUSTOMER_", StringComparison.OrdinalIgnoreCase) || r.Equals("Customer", StringComparison.OrdinalIgnoreCase))) &&
+         Roles.Any(r => r.Contains("CUSTOMER", StringComparison.OrdinalIgnoreCase) || r.Contains("Customer", StringComparison.OrdinalIgnoreCase))) &&
         CustomerId != Guid.Empty &&
         TenantId != Guid.Empty &&
         UserId != Guid.Empty;
 
     public IReadOnlyCollection<string> Roles =>
-        User?.FindAll(ClaimTypes.Role).Select(c => c.Value).ToList() ?? [];
+        User?.FindAll(c => c.Type == ClaimTypes.Role || c.Type == "role" || c.Type == "roles")
+            .Select(c => c.Value).ToList() ?? [];
 
     public IReadOnlyCollection<string> Permissions
     {
