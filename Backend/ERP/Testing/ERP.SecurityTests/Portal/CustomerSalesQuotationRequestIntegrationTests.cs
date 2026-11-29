@@ -592,5 +592,195 @@ public class CustomerSalesQuotationRequestIntegrationTests : IClassFixture<TestS
         Assert.True(response.IsSuccessStatusCode, $"Request failed with status {response.StatusCode} and body {content}");
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
     }
+
+    [Fact]
+    public async Task GetCustomerQuotations_StatusProjectionAndLinkage_CorrectlyEnrichedAndScrubbed()
+    {
+        var customerId = Guid.NewGuid();
+        var contactId = Guid.NewGuid();
+        var userId = contactId;
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var branchId = TestConstants.BranchA1Id;
+        var email = $"status_test_{Guid.NewGuid():N}@customer.local";
+
+        Guid request1Id = Guid.NewGuid();
+        Guid offer1Id = Guid.NewGuid();
+        Guid request2Id = Guid.NewGuid();
+        Guid offer2Id = Guid.NewGuid();
+        Guid requestFreshId = Guid.NewGuid();
+        Guid requestCancelledId = Guid.NewGuid();
+        Guid soId = Guid.NewGuid();
+
+        using (var scope = _fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DomainDbContext>();
+
+            var customer = Customer.Create(
+                tenantId,
+                $"CUST-STS-{Guid.NewGuid():N}"[..12],
+                "Status Test Corp",
+                "USD",
+                "Sam",
+                "Status",
+                email,
+                "+9411223344",
+                customerId: customerId);
+            db.Customers.Add(customer);
+
+            var contact = Contact.Create(
+                tenantId,
+                "Sam Status",
+                jobTitle: "Procurement Manager",
+                email: email,
+                contactId: contactId);
+            db.Contacts.Add(contact);
+
+            var contactTypeId = await GetOrCreateContactTypeIdAsync(db, tenantId);
+            var customerContact = CustomerContact.Create(
+                tenantId,
+                customerId,
+                contactId,
+                contactTypeId,
+                isPrimary: true);
+            db.CustomerContacts.Add(customerContact);
+
+            // 1. Fresh Request with no linked offer (Submitted)
+            var reqFresh = SalesQuotation.Create(
+                tenantId, companyId, branchId, customerId,
+                $"SQ-REQ-FRESH-{Guid.NewGuid():N}"[..16],
+                DateTime.UtcNow.AddDays(30),
+                documentType: SalesQuotationType.CustomerRequest,
+                notes: "Fresh inquiry",
+                internalNotes: "[RequestReviewStatus:Submitted]");
+            typeof(SalesQuotation).GetProperty("Id")!.SetValue(reqFresh, requestFreshId);
+            reqFresh.Status = SalesQuotationStatus.Submitted;
+            db.SalesQuotations.Add(reqFresh);
+
+            // 2. Request 1 linked to Offer 1 which is Converted to Sales Order
+            var req1 = SalesQuotation.Create(
+                tenantId, companyId, branchId, customerId,
+                $"SQ-REQ-ORD-{Guid.NewGuid():N}"[..16],
+                DateTime.UtcNow.AddDays(30),
+                documentType: SalesQuotationType.CustomerRequest,
+                notes: "Ordered inquiry",
+                internalNotes: $"[LinkedCommercialQuotationId:{offer1Id}|QuotationNumber:SQ-OFF-ORD-01][RequestReviewStatus:QuotationPrepared]");
+            typeof(SalesQuotation).GetProperty("Id")!.SetValue(req1, request1Id);
+            req1.Status = SalesQuotationStatus.Submitted;
+            db.SalesQuotations.Add(req1);
+
+            var so = Domain.Features.Sales.SalesOrder.SalesOrder.Create(
+                tenantId, companyId, branchId, customerId,
+                "SO-TEST-ORD-001",
+                DateTime.UtcNow.AddDays(7));
+            typeof(Domain.Features.Sales.SalesOrder.SalesOrder).GetProperty("Id")!.SetValue(so, soId);
+            db.SalesOrders.Add(so);
+
+            var offer1 = SalesQuotation.Create(
+                tenantId, companyId, branchId, customerId,
+                "SQ-OFF-ORD-01",
+                DateTime.UtcNow.AddDays(30),
+                documentType: SalesQuotationType.Standard,
+                internalNotes: $"[LinkedCustomerRequestId:{request1Id}|RequestNumber:{req1.QuotationNumber}]");
+            typeof(SalesQuotation).GetProperty("Id")!.SetValue(offer1, offer1Id);
+            offer1.Accept(contactId);
+            offer1.MarkConverted(soId);
+            db.SalesQuotations.Add(offer1);
+
+            // 3. Request 2 linked to Offer 2 which is Sent (Proposal Issued)
+            var req2 = SalesQuotation.Create(
+                tenantId, companyId, branchId, customerId,
+                $"SQ-REQ-SNT-{Guid.NewGuid():N}"[..16],
+                DateTime.UtcNow.AddDays(30),
+                documentType: SalesQuotationType.CustomerRequest,
+                notes: "Issued inquiry",
+                internalNotes: $"[LinkedCommercialQuotationId:{offer2Id}|QuotationNumber:SQ-OFF-SNT-02][RequestReviewStatus:QuotationPrepared]");
+            typeof(SalesQuotation).GetProperty("Id")!.SetValue(req2, request2Id);
+            req2.Status = SalesQuotationStatus.Submitted;
+            db.SalesQuotations.Add(req2);
+
+            var offer2 = SalesQuotation.Create(
+                tenantId, companyId, branchId, customerId,
+                "SQ-OFF-SNT-02",
+                DateTime.UtcNow.AddDays(30),
+                documentType: SalesQuotationType.Standard,
+                internalNotes: $"[LinkedCustomerRequestId:{request2Id}|RequestNumber:{req2.QuotationNumber}]");
+            typeof(SalesQuotation).GetProperty("Id")!.SetValue(offer2, offer2Id);
+            offer2.Approve(Guid.NewGuid());
+            offer2.MarkSent();
+            db.SalesQuotations.Add(offer2);
+
+            // 4. Request Cancelled
+            var reqCancelled = SalesQuotation.Create(
+                tenantId, companyId, branchId, customerId,
+                $"SQ-REQ-CNC-{Guid.NewGuid():N}"[..16],
+                DateTime.UtcNow.AddDays(30),
+                documentType: SalesQuotationType.CustomerRequest,
+                notes: "Cancelled inquiry",
+                internalNotes: "[RequestReviewStatus:Closed]");
+            typeof(SalesQuotation).GetProperty("Id")!.SetValue(reqCancelled, requestCancelledId);
+            reqCancelled.Cancel();
+            db.SalesQuotations.Add(reqCancelled);
+
+            await db.SaveChangesAsync();
+        }
+
+        var client = CreateCustomerClient(
+            userId,
+            email,
+            tenantId,
+            customerId,
+            contactId,
+            new[] { "CUSTOMER_COMPANY_ADMIN" },
+            new[] { "PORTAL_QUOTATION.VIEW" });
+
+        // Act: List endpoint
+        var response = await client.GetAsync("/api/portal/customer/quotations");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var list = await response.ReadApiResponseDataAsync<List<SalesQuotationDto>>(_jsonOpts);
+        Assert.NotNull(list);
+
+        // Assert 1: InternalNotes is scrubbed/null on all items
+        Assert.All(list, q => Assert.Null(q.InternalNotes));
+
+        // Assert 2: Fresh request projected status is "Under Commercial Review"
+        var freshDto = list.FirstOrDefault(q => q.Id == requestFreshId);
+        Assert.NotNull(freshDto);
+        Assert.Equal("Under Commercial Review", freshDto.CustomerStatus);
+        Assert.Equal(SalesQuotationStatus.Submitted, freshDto.Status);
+
+        // Assert 3: Request 1 (linked to converted offer) projected status is "Ordered" and has converted SO number
+        var req1Dto = list.FirstOrDefault(q => q.Id == request1Id);
+        Assert.NotNull(req1Dto);
+        Assert.Equal("Ordered", req1Dto.CustomerStatus);
+        Assert.Equal(SalesQuotationStatus.Converted, req1Dto.LinkedCommercialQuotationStatus);
+        Assert.Equal("SO-TEST-ORD-001", req1Dto.ConvertedSalesOrderNumber);
+        Assert.Equal(offer1Id, req1Dto.LinkedCommercialQuotationId);
+        Assert.Equal("SQ-OFF-ORD-01", req1Dto.LinkedCommercialQuotationNumber);
+
+        // Assert 4: Request 2 (linked to sent offer) projected status is "Proposal Issued"
+        var req2Dto = list.FirstOrDefault(q => q.Id == request2Id);
+        Assert.NotNull(req2Dto);
+        Assert.Equal("Proposal Issued", req2Dto.CustomerStatus);
+        Assert.Equal(SalesQuotationStatus.Sent, req2Dto.LinkedCommercialQuotationStatus);
+        Assert.Equal("SQ-OFF-SNT-02", req2Dto.LinkedCommercialQuotationNumber);
+
+        // Assert 5: Cancelled request projected status is "Cancelled"
+        var cancelledDto = list.FirstOrDefault(q => q.Id == requestCancelledId);
+        Assert.NotNull(cancelledDto);
+        Assert.Equal("Cancelled", cancelledDto.CustomerStatus);
+
+        // Assert 6: Detail endpoint for Request 1
+        var detailResp = await client.GetAsync($"/api/portal/customer/quotations/{request1Id}");
+        Assert.Equal(HttpStatusCode.OK, detailResp.StatusCode);
+        var detailDto = await detailResp.ReadApiResponseDataAsync<CustomerSalesQuotationDto>(_jsonOpts);
+        Assert.NotNull(detailDto);
+        Assert.Equal("Ordered", detailDto.CustomerStatus);
+        Assert.Equal(SalesQuotationStatus.Converted, detailDto.LinkedCommercialQuotationStatus);
+        Assert.Equal("SO-TEST-ORD-001", detailDto.ConvertedSalesOrderNumber);
+        Assert.Equal(offer1Id, detailDto.LinkedCommercialQuotationId);
+        Assert.Equal("SQ-OFF-ORD-01", detailDto.LinkedCommercialQuotationNumber);
+    }
 }
 

@@ -365,7 +365,7 @@ export class CustomerQuotationsComponent implements OnInit {
   readonly error = signal<string | null>(null);
   readonly quotations = signal<CustomerSalesQuotationDto[]>([]);
 
-  readonly activeTab = signal<'all' | 'requests' | 'offers'>('all');
+  readonly activeTab = signal<'all' | 'requests' | 'offers'>('offers');
   readonly activeStatusFilter = signal<string>('all');
   readonly searchTerm = signal<string>('');
 
@@ -430,7 +430,9 @@ export class CustomerQuotationsComponent implements OnInit {
         const matchNum = q.quotationNumber?.toLowerCase().includes(term);
         const matchNotes = q.notes?.toLowerCase().includes(term) || q.customerRemarks?.toLowerCase().includes(term);
         const matchItems = q.items?.some(i => i.productName?.toLowerCase().includes(term) || i.productCode?.toLowerCase().includes(term));
-        return matchNum || matchNotes || matchItems;
+        const matchOffer = q.linkedCommercialQuotationNumber?.toLowerCase().includes(term);
+        const matchOrder = q.convertedSalesOrderNumber?.toLowerCase().includes(term);
+        return matchNum || matchNotes || matchItems || matchOffer || matchOrder;
       });
     }
 
@@ -460,6 +462,30 @@ export class CustomerQuotationsComponent implements OnInit {
         if (!val) return '-';
         const d = new Date(val);
         return isNaN(d.getTime()) ? String(val) : d.toLocaleDateString();
+      }
+    },
+    {
+      field: 'linkedCommercialQuotationNumber',
+      header: 'Linked Offer / Order',
+      width: '180px',
+      format: (_val: any, row: CustomerSalesQuotationDto) => {
+        if (Number(row.documentType) === 2) {
+          if (row.convertedSalesOrderNumber && row.linkedCommercialQuotationNumber) {
+            return `${row.linkedCommercialQuotationNumber} (${row.convertedSalesOrderNumber})`;
+          }
+          if (row.linkedCommercialQuotationNumber) {
+            return row.linkedCommercialQuotationNumber;
+          }
+          return '—';
+        } else {
+          if (row.convertedSalesOrderNumber) {
+            return `Order: ${row.convertedSalesOrderNumber}`;
+          }
+          if (row.linkedCustomerRequestNumber) {
+            return `Req: ${row.linkedCustomerRequestNumber}`;
+          }
+          return '—';
+        }
       }
     },
     {
@@ -498,8 +524,8 @@ export class CustomerQuotationsComponent implements OnInit {
       sortable: true,
       width: '180px',
       type: 'badge',
-      badgeSeverityMap: (val: any) => this.getStatusBadgeSeverity(val),
-      format: (val: any) => getCustomerQuotationStatusLabel(val)
+      badgeSeverityMap: (val: any, row: CustomerSalesQuotationDto) => this.getStatusBadgeSeverity(val, row),
+      format: (val: any, row: CustomerSalesQuotationDto) => getCustomerQuotationStatusLabel(val, row)
     },
     {
       field: 'id',
@@ -543,24 +569,20 @@ export class CustomerQuotationsComponent implements OnInit {
     this.router.navigate(['/customer-portal/quotations', row.id]);
   }
 
-  getStatusBadgeSeverity(status: number): 'success' | 'warning' | 'danger' | 'info' | 'neutral' {
-    switch (status) {
-      case CustomerSalesQuotationStatus.Draft:
-        return 'neutral';
-      case CustomerSalesQuotationStatus.Submitted:
-        return 'warning';
-      case CustomerSalesQuotationStatus.Confirmed:
-      case CustomerSalesQuotationStatus.Sent:
-        return 'info';
-      case CustomerSalesQuotationStatus.Accepted:
-      case CustomerSalesQuotationStatus.Converted:
-        return 'success';
-      case CustomerSalesQuotationStatus.RejectedInternal:
-      case CustomerSalesQuotationStatus.DeclinedByCustomer:
-      case CustomerSalesQuotationStatus.Cancelled:
-        return 'danger';
-      default:
-        return 'neutral';
+  getStatusBadgeSeverity(status: number, row?: CustomerSalesQuotationDto): 'success' | 'warning' | 'danger' | 'info' | 'neutral' {
+    const label = getCustomerQuotationStatusLabel(status, row).toLowerCase();
+    if (label.includes('ordered') || label.includes('accepted') || label.includes('converted')) {
+      return 'success';
     }
+    if (label.includes('declined') || label.includes('rejected') || label.includes('cancelled')) {
+      return 'danger';
+    }
+    if (label.includes('proposal issued') || label.includes('proposal approved') || label.includes('formal proposal')) {
+      return 'info';
+    }
+    if (label.includes('review') || label.includes('submitted')) {
+      return 'warning';
+    }
+    return 'neutral';
   }
 }
