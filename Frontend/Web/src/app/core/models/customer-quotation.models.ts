@@ -11,7 +11,34 @@ export enum CustomerSalesQuotationStatus {
   Cancelled = 10
 }
 
-export function getCustomerQuotationStatusLabel(status: number): string {
+export function getCustomerQuotationStatusLabel(status: number, quotation?: CustomerSalesQuotationDto): string {
+  if (quotation?.customerStatus) {
+    return quotation.customerStatus;
+  }
+
+  // Fallback to quotation document type and linked commercial quotation
+  if (quotation && Number(quotation.documentType) === 2) {
+    if (quotation.status === CustomerSalesQuotationStatus.Cancelled) {
+      return 'Cancelled';
+    }
+    if (quotation.linkedCommercialQuotationId) {
+      if (quotation.linkedCommercialQuotationStatus === CustomerSalesQuotationStatus.Converted || quotation.convertedSalesOrderNumber) {
+        return 'Ordered';
+      }
+      if (quotation.linkedCommercialQuotationStatus === CustomerSalesQuotationStatus.Accepted) {
+        return 'Proposal Accepted';
+      }
+      if (quotation.linkedCommercialQuotationStatus === CustomerSalesQuotationStatus.DeclinedByCustomer || quotation.linkedCommercialQuotationStatus === CustomerSalesQuotationStatus.RejectedInternal) {
+        return 'Proposal Declined';
+      }
+      return 'Proposal Issued';
+    }
+    if (quotation.status === CustomerSalesQuotationStatus.Draft) {
+      return 'Draft Request';
+    }
+    return 'Under Commercial Review';
+  }
+
   switch (status) {
     case CustomerSalesQuotationStatus.Draft:
       return 'Draft Request';
@@ -38,25 +65,21 @@ export function getCustomerQuotationStatusLabel(status: number): string {
   }
 }
 
-export function getCustomerQuotationStatusSeverity(status: number): 'active' | 'warning' | 'info' | 'success' | 'danger' {
-  switch (status) {
-    case CustomerSalesQuotationStatus.Draft:
-      return 'info';
-    case CustomerSalesQuotationStatus.Submitted:
-      return 'warning';
-    case CustomerSalesQuotationStatus.Confirmed:
-    case CustomerSalesQuotationStatus.Sent:
-      return 'active';
-    case CustomerSalesQuotationStatus.Accepted:
-    case CustomerSalesQuotationStatus.Converted:
-      return 'success';
-    case CustomerSalesQuotationStatus.RejectedInternal:
-    case CustomerSalesQuotationStatus.DeclinedByCustomer:
-    case CustomerSalesQuotationStatus.Cancelled:
-      return 'danger';
-    default:
-      return 'info';
+export function getCustomerQuotationStatusSeverity(status: number, quotation?: CustomerSalesQuotationDto): 'active' | 'warning' | 'info' | 'success' | 'danger' {
+  const label = getCustomerQuotationStatusLabel(status, quotation).toLowerCase();
+  if (label.includes('ordered') || label.includes('accepted') || label.includes('converted')) {
+    return 'success';
   }
+  if (label.includes('declined') || label.includes('rejected') || label.includes('cancelled')) {
+    return 'danger';
+  }
+  if (label.includes('proposal issued') || label.includes('proposal approved') || label.includes('formal proposal')) {
+    return 'active';
+  }
+  if (label.includes('review') || label.includes('submitted')) {
+    return 'warning';
+  }
+  return 'info';
 }
 
 export interface CustomerQuotationItemDto {
@@ -122,7 +145,10 @@ export interface CustomerSalesQuotationDto {
   linkedCustomerRequestNumber?: string | null;
   linkedCommercialQuotationId?: string | null;
   linkedCommercialQuotationNumber?: string | null;
+  linkedCommercialQuotationStatus?: CustomerSalesQuotationStatus | number | null;
+  convertedSalesOrderNumber?: string | null;
   requestReviewStatus?: string | null;
+  customerStatus?: string | null;
   items: CustomerQuotationItemDto[];
 }
 

@@ -129,6 +129,10 @@ public class SalesQuotationDto
 
     public string? LinkedCommercialQuotationNumber { get; set; }
 
+    public SalesQuotationStatus? LinkedCommercialQuotationStatus { get; set; }
+
+    public string? ConvertedSalesOrderNumber { get; set; }
+
     public string? RequestReviewStatus { get; set; }
 
     public OriginalCustomerRequestDto? OriginalRequest { get; set; }
@@ -386,7 +390,10 @@ public class CustomerSalesQuotationDto
     public string? LinkedCustomerRequestNumber { get; set; }
     public Guid? LinkedCommercialQuotationId { get; set; }
     public string? LinkedCommercialQuotationNumber { get; set; }
+    public SalesQuotationStatus? LinkedCommercialQuotationStatus { get; set; }
+    public string? ConvertedSalesOrderNumber { get; set; }
     public string? RequestReviewStatus { get; set; }
+    public string? CustomerStatus { get; set; }
     public List<SalesQuotationItemDto> Items { get; set; } = new();
 }
 

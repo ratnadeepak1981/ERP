@@ -1,11 +1,17 @@
-import { Component, inject, signal, computed } from '@angular/core';
+import { Component, OnInit, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { RouterLink } from '@angular/router';
-import { StatusBadgeComponent } from '../../../../shared/components/status-badge/status-badge.component';
+import { Router, RouterLink } from '@angular/router';
+import { AppDataTableComponent } from '../../../../shared/components/data-table/data-table.component';
 import { AuthService } from '../../../../core/auth/auth.service';
 import { TenantContextService } from '../../../../core/services/tenant-context.service';
+import { CustomerOrderService } from '../../../../core/services/customer-order.service';
+import { CustomerQuotationService } from '../../../../core/services/customer-quotation.service';
+import { CustomerAddressService } from '../../../../core/services/customer-address.service';
+import { CustomerOrderSummaryDto } from '../../../../core/models/customer-order.models';
+import { DataTableColumn, DataTableAction } from '../../../../shared/models/data-table-config.model';
 
 export interface RecentOrderRow {
+  id?: string;
   orderNumber: string;
   orderDate: string;
   itemsCount: number;
@@ -14,10 +20,11 @@ export interface RecentOrderRow {
   statusLabel: string;
 }
 
+
 @Component({
   selector: 'app-customer-dashboard',
   standalone: true,
-  imports: [CommonModule, RouterLink, StatusBadgeComponent],
+  imports: [CommonModule, RouterLink, AppDataTableComponent],
   template: `
     <div class="customer-dashboard">
       <!-- Welcome Header -->
@@ -54,7 +61,7 @@ export interface RecentOrderRow {
           </div>
           <div class="kpi-info">
             <span class="kpi-label">Active Orders</span>
-            <span class="kpi-value">3</span>
+            <span class="kpi-value">{{ activeOrdersCount() }}</span>
             <span class="kpi-sub">Fulfillment in progress</span>
           </div>
         </div>
@@ -65,8 +72,8 @@ export interface RecentOrderRow {
           </div>
           <div class="kpi-info">
             <span class="kpi-label">Delivered Orders</span>
-            <span class="kpi-value">12</span>
-            <span class="kpi-sub">Past 90 days</span>
+            <span class="kpi-value">{{ deliveredOrdersCount() }}</span>
+            <span class="kpi-sub">Total fulfilled orders</span>
           </div>
         </div>
 
@@ -77,7 +84,7 @@ export interface RecentOrderRow {
             </div>
             <div class="kpi-info">
               <span class="kpi-label">Open Quotations</span>
-              <span class="kpi-value">2</span>
+              <span class="kpi-value">{{ pendingQuotesCount() }}</span>
               <span class="kpi-sub">Awaiting commercial review</span>
             </div>
           </div>
@@ -88,7 +95,7 @@ export interface RecentOrderRow {
             </div>
             <div class="kpi-info">
               <span class="kpi-label">Saved Addresses</span>
-              <span class="kpi-value">1</span>
+              <span class="kpi-value">{{ savedAddressesCount() }}</span>
               <span class="kpi-sub">Default delivery location</span>
             </div>
           </div>
@@ -120,38 +127,21 @@ export interface RecentOrderRow {
             </a>
           </div>
 
-          <div class="orders-table-wrapper">
-            <table class="erp-table">
-              <thead>
-                <tr>
-                  <th>Order Ref</th>
-                  <th>Date</th>
-                  <th>Items</th>
-                  <th>Amount</th>
-                  <th>Status</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (ord of recentOrders(); track ord.orderNumber) {
-                  <tr>
-                    <td class="font-mono text-primary font-bold">{{ ord.orderNumber }}</td>
-                    <td>{{ ord.orderDate }}</td>
-                    <td>{{ ord.itemsCount }} items</td>
-                    <td class="font-bold">{{ ord.totalAmount }}</td>
-                    <td>
-                      <app-status-badge [status]="ord.status" [label]="ord.statusLabel"></app-status-badge>
-                    </td>
-                    <td>
-                      <a routerLink="/customer-portal/orders" class="erp-button erp-button-secondary erp-button-sm">
-                        Details
-                      </a>
-                    </td>
-                  </tr>
-                }
-              </tbody>
-            </table>
-          </div>
+          <app-data-table
+            [data]="recentOrders()"
+            [columns]="tableColumns"
+            [rowActions]="tableActions"
+            rowKey="orderNumber"
+            [loading]="loading()"
+            [paginator]="false"
+            [showGlobalSearch]="false"
+            [showColumnChooser]="false"
+            [showExport]="false"
+            [showViewSwitcher]="false"
+            emptyTitle="No recent orders"
+            emptyDescription="No orders found."
+            (rowClick)="navigateToOrder($event)"
+          ></app-data-table>
         </section>
 
         <!-- Quick Access & Highlights -->
@@ -390,10 +380,6 @@ export interface RecentOrderRow {
       }
     }
 
-    .orders-table-wrapper {
-      overflow-x: auto;
-    }
-
     .quick-links-list {
       display: flex;
       flex-direction: column;
@@ -455,9 +441,19 @@ export interface RecentOrderRow {
     }
   `]
 })
-export class CustomerDashboardComponent {
+export class CustomerDashboardComponent implements OnInit {
   readonly authService = inject(AuthService);
   readonly tenantContext = inject(TenantContextService);
+  private readonly router = inject(Router);
+  private readonly customerOrderService = inject(CustomerOrderService);
+  private readonly customerQuotationService = inject(CustomerQuotationService);
+  private readonly customerAddressService = inject(CustomerAddressService);
+
+  readonly loading = signal<boolean>(false);
+  readonly activeOrdersCount = signal<number>(0);
+  readonly deliveredOrdersCount = signal<number>(0);
+  readonly pendingQuotesCount = signal<number>(0);
+  readonly savedAddressesCount = signal<number>(0);
 
   readonly userEmail = computed(() => {
     return this.authService.currentUser()?.email || 'Customer';
@@ -471,30 +467,178 @@ export class CustomerDashboardComponent {
     return this.tenantContext.currentTenant()?.name || this.tenantContext.subdomain() || 'Alpha Manufacturing Ltd';
   });
 
-  readonly recentOrders = signal<RecentOrderRow[]>([
+  readonly recentOrders = signal<RecentOrderRow[]>([]);
+
+  readonly tableColumns: DataTableColumn<RecentOrderRow>[] = [
     {
-      orderNumber: 'SO-2026-0891',
-      orderDate: '12-Oct-2026',
-      itemsCount: 4,
-      totalAmount: '$6,420.00',
-      status: 'active',
-      statusLabel: 'In Production'
+      field: 'orderNumber',
+      header: 'Order Ref',
+      sortable: true,
+      width: '140px'
     },
     {
-      orderNumber: 'SO-2026-0744',
-      orderDate: '28-Sep-2026',
-      itemsCount: 12,
-      totalAmount: '$18,900.00',
-      status: 'success',
-      statusLabel: 'Shipped'
+      field: 'orderDate',
+      header: 'Date',
+      sortable: true,
+      width: '120px'
     },
     {
-      orderNumber: 'SO-2026-0512',
-      orderDate: '14-Aug-2026',
-      itemsCount: 2,
-      totalAmount: '$1,250.00',
-      status: 'success',
-      statusLabel: 'Delivered'
+      field: 'itemsCount',
+      header: 'Items',
+      sortable: true,
+      width: '100px',
+      format: (val: any) => `${val} items`
+    },
+    {
+      field: 'totalAmount',
+      header: 'Amount',
+      sortable: true,
+      align: 'right',
+      width: '120px'
+    },
+    {
+      field: 'status',
+      header: 'Status',
+      sortable: true,
+      width: '140px',
+      type: 'badge',
+      badgeSeverityMap: (val: any) =>
+        val === 'active' ? 'info' : val === 'success' ? 'success' : val === 'warning' ? 'warning' : 'neutral',
+      format: (val: any, row?: RecentOrderRow) => row?.statusLabel || String(val)
+    },
+    {
+      field: 'id',
+      header: 'Actions',
+      width: '100px',
+      type: 'actions'
     }
-  ]);
+  ];
+
+  readonly tableActions: DataTableAction<RecentOrderRow>[] = [
+    {
+      id: 'view',
+      label: 'Details',
+      icon: 'pi pi-eye',
+      severity: 'secondary',
+      action: (row: RecentOrderRow) => this.navigateToOrder(row)
+    }
+  ];
+
+  ngOnInit(): void {
+    this.loadDashboardData();
+  }
+
+  loadDashboardData(): void {
+    this.loading.set(true);
+
+    // 1. Fetch dashboard KPI counts and recent orders
+    this.customerOrderService.getDashboard().subscribe({
+      next: (dashboard) => {
+        if (dashboard) {
+          this.activeOrdersCount.set(dashboard.activeOrdersCount ?? 0);
+          this.pendingQuotesCount.set(dashboard.pendingQuotesCount ?? 0);
+
+          if (dashboard.recentOrders && dashboard.recentOrders.length > 0) {
+            this.recentOrders.set(dashboard.recentOrders.map(o => this.mapOrderRow(o)));
+          }
+        }
+        this.loading.set(false);
+      },
+      error: () => {
+        this.loading.set(false);
+      }
+    });
+
+    // 2. Fetch all orders to compute delivered count and fallback orders if needed
+    this.customerOrderService.getOrders().subscribe({
+      next: (orders) => {
+        if (orders) {
+          const delivered = orders.filter(o =>
+            (o.status || '').toLowerCase() === 'delivered' ||
+            (o.latestShipmentStatus || '').toLowerCase() === 'delivered'
+          ).length;
+          this.deliveredOrdersCount.set(delivered);
+
+          if (this.recentOrders().length === 0 && orders.length > 0) {
+            this.recentOrders.set(orders.slice(0, 5).map(o => this.mapOrderRow(o)));
+          }
+        }
+      },
+      error: () => {}
+    });
+
+    // 3. For organizations, load open quotation requests count
+    if (this.isOrganisation()) {
+      this.customerQuotationService.getQuotations().subscribe({
+        next: (quotes) => {
+          if (quotes) {
+            // Count active requests (Submitted / Under Review or Sent proposals)
+            const open = quotes.filter(q => q.status === 2 || q.status === 5).length;
+            if (open > 0 || this.pendingQuotesCount() === 0) {
+              this.pendingQuotesCount.set(open);
+            }
+          }
+        },
+        error: () => {}
+      });
+    } else {
+      // 4. For individual retail accounts, load saved addresses count
+      this.customerAddressService.getAddresses().subscribe({
+        next: (addrs) => {
+          if (addrs) {
+            this.savedAddressesCount.set(addrs.length);
+          }
+        },
+        error: () => {}
+      });
+    }
+  }
+
+  private mapOrderRow(dto: CustomerOrderSummaryDto): RecentOrderRow {
+    const rawStatus = (dto.status || '').toLowerCase();
+    let badgeStatus: 'active' | 'warning' | 'info' | 'success' = 'info';
+    let label = dto.status || 'Active';
+
+    if (rawStatus === 'delivered' || rawStatus === 'fulfilled' || rawStatus === 'completed') {
+      badgeStatus = 'success';
+      label = 'Delivered';
+    } else if (rawStatus === 'shipped' || rawStatus === 'dispatched') {
+      badgeStatus = 'success';
+      label = 'Shipped';
+    } else if (rawStatus === 'confirmed') {
+      badgeStatus = 'active';
+      label = 'In Production';
+    } else if (rawStatus === 'submitted' || rawStatus === 'draft') {
+      badgeStatus = 'warning';
+      label = rawStatus === 'submitted' ? 'Submitted' : 'Draft';
+    } else if (rawStatus === 'cancelled') {
+      badgeStatus = 'warning';
+      label = 'Cancelled';
+    }
+
+    const dateStr = dto.orderDate
+      ? new Date(dto.orderDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+      : '—';
+
+    const currencySymbol = dto.currency === 'USD' ? '$' : (dto.currency ? `${dto.currency} ` : '$');
+    const amountStr = typeof dto.totalAmount === 'number'
+      ? `${currencySymbol}${dto.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      : `${currencySymbol}0.00`;
+
+    return {
+      id: dto.orderId,
+      orderNumber: dto.orderNumber,
+      orderDate: dateStr,
+      itemsCount: dto.itemCount ?? 0,
+      totalAmount: amountStr,
+      status: badgeStatus,
+      statusLabel: label
+    };
+  }
+
+  navigateToOrder(row?: RecentOrderRow): void {
+    this.router.navigate(['/customer-portal/orders']);
+  }
 }
+
+
