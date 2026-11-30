@@ -65,6 +65,9 @@ public class CustomerRegistrationService : ICustomerRegistrationService
         if (request.Password != request.ConfirmPassword)
             throw new ArgumentException("Password and confirmation password do not match.", nameof(request.ConfirmPassword));
 
+        if (!string.IsNullOrWhiteSpace(request.PostalCode) && request.PostalCode.Trim().Length > 20)
+            throw new ArgumentException("Postal code cannot exceed 20 characters.", nameof(request.PostalCode));
+
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
 
         // 2. Security User Uniqueness Validation
@@ -126,9 +129,15 @@ public class CustomerRegistrationService : ICustomerRegistrationService
                 _domainContext.AddressTypes.Add(addressType);
             }
 
+            var companyPrefix = string.IsNullOrWhiteSpace(request.CompanyName) ? "Corporate Office" : request.CompanyName.Trim();
+            if (companyPrefix.Length > 85)
+            {
+                companyPrefix = companyPrefix[..85];
+            }
+
             var address = Address.Create(
                 request.TenantId,
-                string.IsNullOrWhiteSpace(request.CompanyName) ? "Corporate Office" : $"{request.CompanyName.Trim()} - Head Office",
+                $"{companyPrefix} - Head Office",
                 request.AddressLine1.Trim(),
                 string.IsNullOrWhiteSpace(request.City) ? "Default" : request.City.Trim(),
                 request.AddressLine2?.Trim(),
@@ -290,6 +299,9 @@ public class CustomerRegistrationService : ICustomerRegistrationService
         if (request.Password != request.ConfirmPassword)
             throw new ArgumentException("Password and confirmation password do not match.", nameof(request.ConfirmPassword));
 
+        if (!string.IsNullOrWhiteSpace(request.PostalCode) && request.PostalCode.Trim().Length > 20)
+            throw new ArgumentException("Postal code cannot exceed 20 characters.", nameof(request.PostalCode));
+
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
 
         // 1. Validate User Uniqueness
@@ -338,9 +350,15 @@ public class CustomerRegistrationService : ICustomerRegistrationService
                 _domainContext.AddressTypes.Add(addressType);
             }
 
+            var namePrefix = string.IsNullOrWhiteSpace(fullName) ? "Personal Address" : fullName;
+            if (namePrefix.Length > 85)
+            {
+                namePrefix = namePrefix[..85];
+            }
+
             var address = Address.Create(
                 request.TenantId,
-                $"{fullName} - Home",
+                $"{namePrefix} - Home",
                 request.AddressLine1.Trim(),
                 string.IsNullOrWhiteSpace(request.City) ? "Default" : request.City.Trim(),
                 request.AddressLine2?.Trim(),

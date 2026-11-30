@@ -100,7 +100,17 @@ public class SalesQuotationService : ISalesQuotationService
         SalesQuotationStatus? status = null)
     {
         var quotations = await _repository.GetByCustomerAsync(tenantId, customerId, status);
-        return quotations.Select(MapToDto).ToList();
+        var dtos = quotations.Select(MapToDto).ToList();
+
+        await EnrichCustomerQuotationDtosAsync(dtos, tenantId, customerId);
+
+        // Ensure InternalNotes is never exposed to customer portal consumers
+        foreach (var dto in dtos)
+        {
+            dto.InternalNotes = null;
+        }
+
+        return dtos;
     }
 
     public async Task<SalesQuotationDto> CreateQuotationDraftAsync(
@@ -1729,6 +1739,78 @@ public class SalesQuotationService : ISalesQuotationService
             }
         }
 
+        if (quotation.DocumentType == SalesQuotationType.CustomerRequest)
+        {
+            if (quotation.Status == SalesQuotationStatus.Cancelled)
+            {
+                customerDto.CustomerStatus = "Cancelled";
+            }
+            else if (linkedCommercialQuotationId.HasValue && _dbContext != null)
+            {
+                var linkedOffer = await _dbContext.SalesQuotations
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(q => q.TenantId == tenantId && q.Id == linkedCommercialQuotationId.Value);
+
+                if (linkedOffer != null)
+                {
+                    customerDto.LinkedCommercialQuotationStatus = linkedOffer.Status;
+
+                    if (linkedOffer.Status == SalesQuotationStatus.Converted || linkedOffer.ConvertedSalesOrderId.HasValue)
+                    {
+                        customerDto.CustomerStatus = "Ordered";
+                        if (linkedOffer.ConvertedSalesOrderId.HasValue)
+                        {
+                            var so = await _dbContext.SalesOrders
+                                .AsNoTracking()
+                                .FirstOrDefaultAsync(o => o.TenantId == tenantId && o.Id == linkedOffer.ConvertedSalesOrderId.Value);
+                            if (so != null)
+                            {
+                                customerDto.ConvertedSalesOrderNumber = so.OrderNumber;
+                            }
+                        }
+                    }
+                    else if (linkedOffer.Status == SalesQuotationStatus.Accepted)
+                    {
+                        customerDto.CustomerStatus = "Proposal Accepted";
+                    }
+                    else if (linkedOffer.Status == SalesQuotationStatus.DeclinedByCustomer || linkedOffer.Status == SalesQuotationStatus.RejectedInternal)
+                    {
+                        customerDto.CustomerStatus = "Proposal Declined";
+                    }
+                    else
+                    {
+                        customerDto.CustomerStatus = "Proposal Issued";
+                    }
+                }
+                else
+                {
+                    customerDto.CustomerStatus = "Under Commercial Review";
+                }
+            }
+            else if (quotation.Status == SalesQuotationStatus.Draft)
+            {
+                customerDto.CustomerStatus = "Draft Request";
+            }
+            else
+            {
+                customerDto.CustomerStatus = "Under Commercial Review";
+            }
+        }
+        else
+        {
+            customerDto.CustomerStatus = ResolveCustomerStatus(quotation, null);
+            if (quotation.ConvertedSalesOrderId.HasValue && _dbContext != null)
+            {
+                var so = await _dbContext.SalesOrders
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(o => o.TenantId == tenantId && o.Id == quotation.ConvertedSalesOrderId.Value);
+                if (so != null)
+                {
+                    customerDto.ConvertedSalesOrderNumber = so.OrderNumber;
+                }
+            }
+        }
+
         return customerDto;
     }
 
@@ -1956,6 +2038,93 @@ public class SalesQuotationService : ISalesQuotationService
                 if (dto.SubTotal > 0)
                 {
                     dto.GrossMarginPercentage = Math.Round(((dto.SubTotal - totalCost) / dto.SubTotal) * 100m, 2);
+                }
+            }
+        }
+    }
+
+    private async Task EnrichCustomerQuotationDtosAsync(List<SalesQuotationDto> dtos, Guid tenantId, Guid customerId)
+    {
+        if (dtos == null || dtos.Count == 0 || _dbContext == null) return;
+
+        var linkedCommercialIds = dtos
+            .Where(d => d.DocumentType == SalesQuotationType.CustomerRequest && d.LinkedCommercialQuotationId.HasValue)
+            .Select(d => d.LinkedCommercialQuotationId!.Value)
+            .Distinct()
+            .ToList();
+
+        Dictionary<Guid, global::Domain.Features.Sales.SalesQuotation.SalesQuotation> linkedOffers = new();
+        if (linkedCommercialIds.Count > 0)
+        {
+            linkedOffers = await _dbContext.SalesQuotations
+                .AsNoTracking()
+                .Where(q => q.TenantId == tenantId && linkedCommercialIds.Contains(q.Id))
+                .ToDictionaryAsync(q => q.Id);
+        }
+
+        var salesOrderIds = dtos
+            .Where(d => d.ConvertedSalesOrderId.HasValue)
+            .Select(d => d.ConvertedSalesOrderId!.Value)
+            .Union(linkedOffers.Values.Where(o => o.ConvertedSalesOrderId.HasValue).Select(o => o.ConvertedSalesOrderId!.Value))
+            .Distinct()
+            .ToList();
+
+        Dictionary<Guid, string> salesOrderNumbers = new();
+        if (salesOrderIds.Count > 0)
+        {
+            salesOrderNumbers = await _dbContext.SalesOrders
+                .AsNoTracking()
+                .Where(o => o.TenantId == tenantId && salesOrderIds.Contains(o.Id))
+                .ToDictionaryAsync(o => o.Id, o => o.OrderNumber);
+        }
+
+        foreach (var dto in dtos)
+        {
+            if (dto.DocumentType == SalesQuotationType.CustomerRequest)
+            {
+                if (dto.Status == SalesQuotationStatus.Cancelled)
+                {
+                    dto.CustomerStatus = "Cancelled";
+                }
+                else if (dto.LinkedCommercialQuotationId.HasValue && linkedOffers.TryGetValue(dto.LinkedCommercialQuotationId.Value, out var linkedOffer))
+                {
+                    dto.LinkedCommercialQuotationStatus = linkedOffer.Status;
+
+                    if (linkedOffer.Status == SalesQuotationStatus.Converted || linkedOffer.ConvertedSalesOrderId.HasValue)
+                    {
+                        dto.CustomerStatus = "Ordered";
+                        if (linkedOffer.ConvertedSalesOrderId.HasValue && salesOrderNumbers.TryGetValue(linkedOffer.ConvertedSalesOrderId.Value, out var orderNum))
+                        {
+                            dto.ConvertedSalesOrderNumber = orderNum;
+                        }
+                    }
+                    else if (linkedOffer.Status == SalesQuotationStatus.Accepted)
+                    {
+                        dto.CustomerStatus = "Proposal Accepted";
+                    }
+                    else if (linkedOffer.Status == SalesQuotationStatus.DeclinedByCustomer || linkedOffer.Status == SalesQuotationStatus.RejectedInternal)
+                    {
+                        dto.CustomerStatus = "Proposal Declined";
+                    }
+                    else
+                    {
+                        dto.CustomerStatus = "Proposal Issued";
+                    }
+                }
+                else if (dto.Status == SalesQuotationStatus.Draft)
+                {
+                    dto.CustomerStatus = "Draft Request";
+                }
+                else
+                {
+                    dto.CustomerStatus = "Under Commercial Review";
+                }
+            }
+            else
+            {
+                if (dto.ConvertedSalesOrderId.HasValue && salesOrderNumbers.TryGetValue(dto.ConvertedSalesOrderId.Value, out var orderNum))
+                {
+                    dto.ConvertedSalesOrderNumber = orderNum;
                 }
             }
         }

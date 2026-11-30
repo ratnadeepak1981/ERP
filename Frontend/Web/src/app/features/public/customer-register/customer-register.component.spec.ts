@@ -114,6 +114,19 @@ describe('CustomerRegisterComponent', () => {
     expect(mockRegistrationService.registerIndividual).not.toHaveBeenCalled();
   });
 
+  it('should reject postal code exceeding 20 characters for Individual registration', () => {
+    component.indFirstName = 'Jane';
+    component.indLastName = 'Doe';
+    component.indEmail = 'jane.doe@example.com';
+    component.indPassword = 'Password123!';
+    component.indConfirmPassword = 'Password123!';
+    component.indPostalCode = 'RFQ for Requisition PR-RE';
+    component.onSubmit();
+
+    expect(component.errorMessage()).toContain('Postal code cannot exceed 20 characters');
+    expect(mockRegistrationService.registerIndividual).not.toHaveBeenCalled();
+  });
+
   it('should submit valid Individual registration and render success state', () => {
     component.indFirstName = 'Jane';
     component.indLastName = 'Doe';
@@ -159,6 +172,20 @@ describe('CustomerRegisterComponent', () => {
 
     expect(component.successResult()).toBeTruthy();
     expect(component.successResult()?.customerCode).toBe('CUST-ORG-001');
+  });
+
+  it('should reject postal code exceeding 20 characters for Organisation registration', () => {
+    component.setAccountType('organisation');
+    component.orgCompanyName = 'Acme Industries Ltd';
+    component.orgContactPersonName = 'Jane Smith';
+    component.orgEmail = 'jane.smith@acme.com';
+    component.orgPassword = 'Password123!';
+    component.orgConfirmPassword = 'Password123!';
+    component.orgPostalCode = 'RFQ for Requisition PR-RE';
+    component.onSubmit();
+
+    expect(component.errorMessage()).toContain('Postal code cannot exceed 20 characters');
+    expect(mockRegistrationService.registerCompany).not.toHaveBeenCalled();
   });
 
   it('should display error banner if registration service fails', () => {

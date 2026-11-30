@@ -129,6 +129,11 @@ export class CustomerRegisterComponent implements OnInit {
       return;
     }
 
+    if (this.indPostalCode && this.indPostalCode.trim().length > 20) {
+      this.errorMessage.set('Postal code cannot exceed 20 characters.');
+      return;
+    }
+
     this.loading.set(true);
 
     const payload: RegisterIndividualCustomerRequest = {
@@ -186,6 +191,11 @@ export class CustomerRegisterComponent implements OnInit {
 
     if (this.orgPassword !== this.orgConfirmPassword) {
       this.errorMessage.set('Passwords do not match.');
+      return;
+    }
+
+    if (this.orgPostalCode && this.orgPostalCode.trim().length > 20) {
+      this.errorMessage.set('Postal code cannot exceed 20 characters.');
       return;
     }
 
