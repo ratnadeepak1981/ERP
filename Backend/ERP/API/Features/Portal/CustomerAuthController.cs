@@ -6,6 +6,7 @@ using API.Features.Portal.DTOs;
 using API.Features.Portal.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace API.Features.Portal;
 
@@ -59,6 +60,10 @@ public class CustomerAuthController : BaseApiController
         {
             return ConflictResponse(ex.Message);
         }
+        catch (DbUpdateException ex)
+        {
+            return BadRequestResponse("Failed to complete customer registration due to data format or length constraints.");
+        }
     }
 
     [HttpPost("register-individual")]
@@ -86,6 +91,10 @@ public class CustomerAuthController : BaseApiController
         catch (InvalidOperationException ex)
         {
             return ConflictResponse(ex.Message);
+        }
+        catch (DbUpdateException ex)
+        {
+            return BadRequestResponse("Failed to complete customer registration due to data format or length constraints.");
         }
     }
 

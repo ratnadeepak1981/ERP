@@ -323,4 +323,33 @@ public class CustomerRegistrationIntegrationTests : IClassFixture<TestSecurityFi
         var resBeta = await client.PostAsJsonAsync("/api/portal/auth/register", reqBeta);
         Assert.Equal(HttpStatusCode.Created, resBeta.StatusCode);
     }
+
+    [Fact]
+    public async Task RegisterCompanyCustomer_PostalCodeExceedingMaxLength_ReturnsBadRequest()
+    {
+        var client = _fixture.CreateClient();
+        var uniqueKey = Guid.NewGuid().ToString("N")[..8];
+        var email = $"postal_{uniqueKey}@testcompany.com";
+        var password = "SecurePassword123";
+
+        var request = new RegisterCompanyCustomerRequest
+        {
+            TenantId = TestConstants.TenantAlphaId,
+            CompanyName = $"Company {uniqueKey} PostalTest",
+            ContactPersonName = "Postal Tester",
+            Email = email,
+            PostalCode = "RFQ for Requisition PR-RE", // 26 chars > 20 limit
+            AddressLine1 = "Industrial Zone",
+            City = "Peliyagoda",
+            Country = "Sri Lanka",
+            Password = password,
+            ConfirmPassword = password
+        };
+
+        var response = await client.PostAsJsonAsync("/api/portal/auth/register", request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        var content = await response.Content.ReadFromJsonAsync<ApiResponse<object>>(_jsonOpts);
+        Assert.Contains("Postal code cannot exceed 20 characters", content?.Message ?? string.Empty);
+    }
 }

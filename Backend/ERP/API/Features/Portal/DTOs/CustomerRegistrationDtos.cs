@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel.DataAnnotations;
 
 namespace API.Features.Portal.DTOs;
 
@@ -23,6 +24,7 @@ public sealed class RegisterCompanyCustomerRequest
     public string? AddressLine1 { get; set; }
     public string? AddressLine2 { get; set; }
     public string? City { get; set; }
+    [StringLength(20, ErrorMessage = "Postal code cannot exceed 20 characters.")]
     public string? PostalCode { get; set; }
     public string? Country { get; set; }
 
@@ -53,6 +55,7 @@ public sealed class RegisterIndividualCustomerRequest
     public string? AddressLine1 { get; set; }
     public string? AddressLine2 { get; set; }
     public string? City { get; set; }
+    [StringLength(20, ErrorMessage = "Postal code cannot exceed 20 characters.")]
     public string? PostalCode { get; set; }
     public string? Country { get; set; }
 
