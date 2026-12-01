@@ -12,8 +12,7 @@ public class PurchaseOrderTemplatePreviewTests
     [Fact]
     public async Task GeneratePurchaseOrderEmailPreview_CreatesFullSampleHtmlFile()
     {
-        var templateRoot = @"Z:\ERP\Backend\Views\Templates";
-        var engine = new EmailTemplateEngine(NullLogger<EmailTemplateEngine>.Instance, templateRoot);
+        var engine = new EmailTemplateEngine(NullLogger<EmailTemplateEngine>.Instance);
 
         var sampleModel = new PurchaseOrderEmailModel
         {
@@ -33,19 +32,29 @@ public class PurchaseOrderTemplatePreviewTests
 
         var renderedHtml = await engine.RenderAsync("PurchaseOrder/PurchaseOrderEmail", sampleModel);
 
-        Assert.NotNull(renderedHtml);
-        Assert.NotEmpty(renderedHtml);
+        var previewPath = Path.Combine(
+            Path.GetTempPath(),
+            $"PurchaseOrderEmail-{Guid.NewGuid():N}.preview.html");
 
-        // Save preview file so it can be visually inspected without sending an email
-        var previewPath = Path.Combine(templateRoot, "PurchaseOrder", "PurchaseOrderEmail.preview.html");
-        await File.WriteAllTextAsync(previewPath, renderedHtml);
+        try
+        {
+            Assert.NotNull(renderedHtml);
+            Assert.NotEmpty(renderedHtml);
 
-        Assert.True(File.Exists(previewPath));
-        Assert.Contains("Lanka Organic Agro Exports (Pvt) Ltd", renderedHtml);
-        Assert.Contains("Highland Agro Packaging Industries", renderedHtml);
-        Assert.Contains("PO-2026-11-0089", renderedHtml);
-        Assert.Contains("2,450,000.00", renderedHtml);
-        Assert.Contains("style=\"background-color: #0f6cbd;", renderedHtml);
-        Assert.Contains("style=\"background-color: #107c41;", renderedHtml);
+            await File.WriteAllTextAsync(previewPath, renderedHtml);
+
+            Assert.True(File.Exists(previewPath));
+            Assert.Contains("Lanka Organic Agro Exports (Pvt) Ltd", renderedHtml);
+            Assert.Contains("Highland Agro Packaging Industries", renderedHtml);
+            Assert.Contains("PO-2026-11-0089", renderedHtml);
+            Assert.Contains("2,450,000.00", renderedHtml);
+            Assert.Contains("style=\"background-color: #0f6cbd;", renderedHtml);
+            Assert.Contains("style=\"background-color: #107c41;", renderedHtml);
+        }
+        finally
+        {
+            if (File.Exists(previewPath))
+                File.Delete(previewPath);
+        }
     }
 }

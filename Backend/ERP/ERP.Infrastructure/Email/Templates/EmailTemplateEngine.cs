@@ -171,44 +171,25 @@ public class EmailTemplateEngine : IEmailTemplateEngine
 
     private static string ResolveTemplateRoot(string? customDirectory)
     {
-        if (!string.IsNullOrWhiteSpace(customDirectory) && Directory.Exists(customDirectory))
-            return customDirectory;
-
-        // 1. Next to binary (AppContext.BaseDirectory/Views/Templates)
-        var binTemplates = Path.Combine(AppContext.BaseDirectory, "Views", "Templates");
-        if (Directory.Exists(binTemplates))
-            return binTemplates;
-
-        // 2. Search upwards from AppContext.BaseDirectory or CurrentDirectory for Views/Templates or Backend/Views/Templates
-        var searchRoots = new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() };
-        foreach (var root in searchRoots)
+        if (!string.IsNullOrWhiteSpace(customDirectory))
         {
-            if (string.IsNullOrWhiteSpace(root)) continue;
-            var dir = new DirectoryInfo(root);
-            while (dir != null)
-            {
-                var candidate1 = Path.Combine(dir.FullName, "Views", "Templates");
-                if (Directory.Exists(candidate1)) return candidate1;
+            var customPath = Path.GetFullPath(customDirectory, AppContext.BaseDirectory);
+            if (Directory.Exists(customPath))
+                return customPath;
 
-                var candidate2 = Path.Combine(dir.FullName, "Backend", "Views", "Templates");
-                if (Directory.Exists(candidate2)) return candidate2;
-
-                dir = dir.Parent;
-            }
+            throw new DirectoryNotFoundException(
+                $"Email template directory was not found. Checked: '{customPath}'. " +
+                "Provide an existing template directory or deploy templates to 'Views/Templates' " +
+                "under the application base directory.");
         }
 
-        // 3. Fallbacks
-        var fallbacks = new[]
-        {
-            @"\\WIN-L5P4VHG1LF0\Students$\UT011647\ERP\Backend\Views\Templates",
-            @"Z:\ERP\Backend\Views\Templates",
-            @"Z:\Backend\Views\Templates"
-        };
-        foreach (var p in fallbacks)
-        {
-            if (Directory.Exists(p)) return p;
-        }
+        var applicationTemplates = Path.GetFullPath(
+            Path.Combine(AppContext.BaseDirectory, "Views", "Templates"));
+        if (Directory.Exists(applicationTemplates))
+            return applicationTemplates;
 
-        return binTemplates;
+        throw new DirectoryNotFoundException(
+            $"Email template directory was not found. Checked: '{applicationTemplates}'. " +
+            "Deploy the HTML and CSS files to 'Views/Templates' under the application base directory.");
     }
 }
