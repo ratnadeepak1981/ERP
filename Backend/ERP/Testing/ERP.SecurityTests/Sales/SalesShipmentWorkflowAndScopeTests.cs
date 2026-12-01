@@ -59,6 +59,24 @@ public class SalesShipmentWorkflowAndScopeTests : IClassFixture<TestSecurityFixt
         Assert.Single(shipment.Items);
         Assert.Equal(10m, shipment.Items[0].QuantityDispatched);
 
+        using (var scope = _fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DomainDbContext>();
+            var product = await db.Products.SingleAsync(p => p.ProductId == shipment.Items[0].ProductId);
+            var getShipmentRes = await client.GetAsync(
+                $"/api/companies/{TestConstants.CompanyAId}/branches/{TestConstants.BranchA1Id}/sales-shipments/{shipment.Id}");
+            Assert.Equal(HttpStatusCode.OK, getShipmentRes.StatusCode);
+
+            var savedShipment = await getShipmentRes.ReadApiResponseDataAsync<SalesShipmentDto>(_jsonOpts);
+            Assert.NotNull(savedShipment);
+            Assert.Equal(shipment.Items[0].ProductId, savedShipment.Items[0].ProductId);
+            Assert.Equal(shipment.Items[0].SalesOrderItemId, savedShipment.Items[0].SalesOrderItemId);
+            Assert.Equal(product.ProductCode, savedShipment.Items[0].ProductCode);
+            Assert.Equal(product.ProductName, savedShipment.Items[0].ProductName);
+            Assert.Equal(10m, savedShipment.Items[0].QuantityDispatched);
+            Assert.Equal(shipment.Items[0].UnitOfMeasureId, savedShipment.Items[0].UnitOfMeasureId);
+        }
+
         // 3. Act: Deposit sufficient inventory so dispatch can succeed
         await DepositInventoryAsync(wh.WarehouseId, loc.WarehouseLocationId, shipment.Items[0].ProductId, 20m);
 
