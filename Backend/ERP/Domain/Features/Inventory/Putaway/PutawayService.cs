@@ -442,26 +442,30 @@ public class PutawayService : IPutawayService
             request.PutawayDate,
             request.Notes);
 
-        var totalRequestedBySourceLine = request.Lines
-            .GroupBy(l => l.SourceDocumentLineId.HasValue ? l.SourceDocumentLineId.Value.ToString() : l.ProductId.ToString())
-            .ToDictionary(g => g.Key, g => g.Sum(l => l.PutawayQuantity));
+        var resolvedLines = request.Lines
+            .Select(lineReq => new ResolvedPutawayLine(
+                lineReq,
+                MatchEligibleReceiptLine(eligibleLines, lineReq.SourceDocumentLineId, lineReq.ProductId)))
+            .ToList();
 
-        foreach (var lineReq in request.Lines)
+        var totalRequestedBySourceLine = resolvedLines
+            .GroupBy(r => GetEligibleLineKey(r.EligibleLine))
+            .ToDictionary(g => g.Key, g => g.Sum(r => r.Request.PutawayQuantity));
+
+        foreach (var resolvedLine in resolvedLines)
         {
+            var lineReq = resolvedLine.Request;
+            var matchedEligible = resolvedLine.EligibleLine;
+
             if (lineReq.PutawayQuantity <= 0)
                 throw new ArgumentException($"Putaway quantity must be greater than zero for product '{lineReq.ProductId}'.");
 
-            var matchedEligible = eligibleLines.FirstOrDefault(e =>
-                (lineReq.SourceDocumentLineId.HasValue && e.SourceDocumentLineId == lineReq.SourceDocumentLineId.Value) ||
-                (e.ProductId == lineReq.ProductId));
+            ValidateRequestedBatchIdentity(lineReq, matchedEligible);
 
-            if (matchedEligible == null)
-                throw new InvalidOperationException($"Line item for product '{lineReq.ProductId}' is not part of the source receipt.");
-
-            string lineKey = lineReq.SourceDocumentLineId.HasValue ? lineReq.SourceDocumentLineId.Value.ToString() : lineReq.ProductId.ToString();
+            string lineKey = GetEligibleLineKey(matchedEligible);
             decimal totalForSourceLine = totalRequestedBySourceLine[lineKey];
             if (totalForSourceLine > matchedEligible.OutstandingQuantity + 0.0001m)
-                throw new InvalidOperationException($"Total putaway quantity ({totalForSourceLine}) exceeds outstanding quantity ({matchedEligible.OutstandingQuantity}) for item '{matchedEligible.ProductCode}'.");
+                throw new InvalidOperationException($"Total putaway quantity ({totalForSourceLine}) exceeds outstanding quantity ({matchedEligible.OutstandingQuantity}) for item '{matchedEligible.ProductCode}' (batch '{matchedEligible.BatchNumber}').");
 
             if ((lineReq.Allocations == null || lineReq.Allocations.Count == 0) && lineReq.DestinationWarehouseLocationId.HasValue)
             {
@@ -490,17 +494,17 @@ public class PutawayService : IPutawayService
 
             var line = PutawayLine.Create(
                 putaway.PutawayId,
-                lineReq.SourceDocumentLineId ?? matchedEligible.SourceDocumentLineId,
-                lineReq.ProductId,
+                matchedEligible.SourceDocumentLineId ?? lineReq.SourceDocumentLineId,
+                matchedEligible.ProductId,
                 matchedEligible.SourceWarehouseLocationId,
                 matchedEligible.ReceivedQuantity,
                 matchedEligible.PreviouslyPutawayQuantity,
                 matchedEligible.OutstandingQuantity,
                 lineReq.PutawayQuantity,
                 matchedEligible.UnitOfMeasureId ?? lineReq.UnitOfMeasureId,
-                lineReq.BatchNumber ?? matchedEligible.BatchNumber,
-                lineReq.SerialNumber ?? matchedEligible.SerialNumber,
-                lineReq.ExpiryDate ?? matchedEligible.ExpiryDate,
+                matchedEligible.BatchNumber,
+                matchedEligible.SerialNumber,
+                matchedEligible.ExpiryDate,
                 lineReq.Notes);
 
             int seq = 1;
@@ -547,26 +551,35 @@ public class PutawayService : IPutawayService
         {
             var eligibleLines = await GetEligibleReceiptLinesAsync(tenantId, companyId, branchId, putaway.SourceDocumentType, putaway.SourceDocumentId);
 
+            var resolvedLines = request.Lines
+                .Select(lineReq => new ResolvedPutawayLine(
+                    lineReq,
+                    MatchEligibleReceiptLine(eligibleLines, lineReq.SourceDocumentLineId, lineReq.ProductId)))
+                .ToList();
+
+            var totalRequestedBySourceLine = resolvedLines
+                .GroupBy(r => GetEligibleLineKey(r.EligibleLine))
+                .ToDictionary(g => g.Key, g => g.Sum(r => r.Request.PutawayQuantity));
+
             // Remove existing lines and allocations
             _context.PutawayLineAllocations.RemoveRange(putaway.Lines.SelectMany(l => l.Allocations));
             _context.PutawayLines.RemoveRange(putaway.Lines);
             putaway.Lines.Clear();
 
-            var totalRequestedBySourceLine = request.Lines
-                .GroupBy(l => l.SourceDocumentLineId.HasValue ? l.SourceDocumentLineId.Value.ToString() : l.ProductId.ToString())
-                .ToDictionary(g => g.Key, g => g.Sum(l => l.PutawayQuantity));
-
-            foreach (var lineReq in request.Lines)
+            foreach (var resolvedLine in resolvedLines)
             {
-                var matchedEligible = eligibleLines.FirstOrDefault(e =>
-                    (lineReq.SourceDocumentLineId.HasValue && e.SourceDocumentLineId == lineReq.SourceDocumentLineId.Value) ||
-                    (e.ProductId == lineReq.ProductId))
-                    ?? throw new InvalidOperationException($"Line item for product '{lineReq.ProductId}' is not part of the source receipt.");
+                var lineReq = resolvedLine.Request;
+                var matchedEligible = resolvedLine.EligibleLine;
 
-                string lineKey = lineReq.SourceDocumentLineId.HasValue ? lineReq.SourceDocumentLineId.Value.ToString() : lineReq.ProductId.ToString();
+                if (lineReq.PutawayQuantity <= 0)
+                    throw new ArgumentException($"Putaway quantity must be greater than zero for product '{lineReq.ProductId}'.");
+
+                ValidateRequestedBatchIdentity(lineReq, matchedEligible);
+
+                string lineKey = GetEligibleLineKey(matchedEligible);
                 decimal totalForSourceLine = totalRequestedBySourceLine[lineKey];
                 if (totalForSourceLine > matchedEligible.OutstandingQuantity + 0.0001m)
-                    throw new InvalidOperationException($"Total putaway quantity ({totalForSourceLine}) exceeds outstanding quantity ({matchedEligible.OutstandingQuantity}) for item '{matchedEligible.ProductCode}'.");
+                    throw new InvalidOperationException($"Total putaway quantity ({totalForSourceLine}) exceeds outstanding quantity ({matchedEligible.OutstandingQuantity}) for item '{matchedEligible.ProductCode}' (batch '{matchedEligible.BatchNumber}').");
 
                 if ((lineReq.Allocations == null || lineReq.Allocations.Count == 0) && lineReq.DestinationWarehouseLocationId.HasValue)
                 {
@@ -594,17 +607,17 @@ public class PutawayService : IPutawayService
 
                 var line = PutawayLine.Create(
                     putaway.PutawayId,
-                    lineReq.SourceDocumentLineId ?? matchedEligible.SourceDocumentLineId,
-                    lineReq.ProductId,
+                    matchedEligible.SourceDocumentLineId ?? lineReq.SourceDocumentLineId,
+                    matchedEligible.ProductId,
                     matchedEligible.SourceWarehouseLocationId,
                     matchedEligible.ReceivedQuantity,
                     matchedEligible.PreviouslyPutawayQuantity,
                     matchedEligible.OutstandingQuantity,
                     lineReq.PutawayQuantity,
                     matchedEligible.UnitOfMeasureId ?? lineReq.UnitOfMeasureId,
-                    lineReq.BatchNumber ?? matchedEligible.BatchNumber,
-                    lineReq.SerialNumber ?? matchedEligible.SerialNumber,
-                    lineReq.ExpiryDate ?? matchedEligible.ExpiryDate,
+                    matchedEligible.BatchNumber,
+                    matchedEligible.SerialNumber,
+                    matchedEligible.ExpiryDate,
                     lineReq.Notes);
 
                 int seq = 1;
@@ -620,6 +633,8 @@ public class PutawayService : IPutawayService
 
                 putaway.AddLine(line);
             }
+
+            _context.PutawayLines.AddRange(putaway.Lines);
         }
 
         await _context.SaveChangesAsync();
@@ -659,13 +674,14 @@ public class PutawayService : IPutawayService
 
                 foreach (var line in putaway.Lines)
                 {
-                    var matchedEligible = eligibleLines.FirstOrDefault(e =>
-                        (line.SourceDocumentLineId.HasValue && e.SourceDocumentLineId == line.SourceDocumentLineId.Value) ||
-                        (e.ProductId == line.ProductId))
-                        ?? throw new InvalidOperationException($"Line item for product '{line.ProductId}' is not part of the source receipt.");
+                    var matchedEligible = MatchEligibleReceiptLine(eligibleLines, line.SourceDocumentLineId, line.ProductId);
+                    ValidateConfirmedLineIdentity(line, matchedEligible);
+
+                    if (line.PutawayQuantity <= 0)
+                        throw new InvalidOperationException($"Putaway quantity must be greater than zero for item '{matchedEligible.ProductCode}'.");
 
                     if (line.PutawayQuantity > matchedEligible.OutstandingQuantity)
-                        throw new InvalidOperationException($"Putaway quantity ({line.PutawayQuantity}) exceeds authoritative outstanding quantity ({matchedEligible.OutstandingQuantity}) for item '{matchedEligible.ProductCode}'.");
+                        throw new InvalidOperationException($"Putaway quantity ({line.PutawayQuantity}) exceeds authoritative outstanding quantity ({matchedEligible.OutstandingQuantity}) for item '{matchedEligible.ProductCode}' (batch '{matchedEligible.BatchNumber}').");
 
                     if (line.Allocations.Count == 0)
                         throw new InvalidOperationException($"No destination bin allocation found for line '{matchedEligible.ProductCode}'.");
@@ -684,16 +700,16 @@ public class PutawayService : IPutawayService
                             SourceDocumentType = sourceDocTypeForPosting,
                             SourceDocumentId = putaway.PutawayId,
                             SourceDocumentLineId = alloc.PutawayLineAllocationId,
-                            ProductId = line.ProductId,
+                            ProductId = matchedEligible.ProductId,
                             SourceWarehouseId = putaway.WarehouseId,
                             SourceLocationId = line.SourceWarehouseLocationId,
                             DestinationWarehouseId = putaway.WarehouseId,
                             DestinationLocationId = alloc.DestinationWarehouseLocationId,
                             Quantity = alloc.AllocatedQuantity,
-                            UnitOfMeasureId = line.UnitOfMeasureId,
-                            BatchNumber = line.BatchNumber,
-                            SerialNumber = line.SerialNumber,
-                            ExpiryDate = line.ExpiryDate,
+                            UnitOfMeasureId = matchedEligible.UnitOfMeasureId ?? line.UnitOfMeasureId,
+                            BatchNumber = matchedEligible.BatchNumber ?? line.BatchNumber,
+                            SerialNumber = matchedEligible.SerialNumber ?? line.SerialNumber,
+                            ExpiryDate = matchedEligible.ExpiryDate ?? line.ExpiryDate,
                             TransactionDate = putaway.PutawayDate
                         };
 
@@ -732,6 +748,106 @@ public class PutawayService : IPutawayService
         var dtos = await MapToDtosAsync(tenantId, new List<Putaway> { putaway });
         return dtos.First();
     }
+
+    private static string GetEligibleLineKey(EligibleSourceReceiptLineDto line)
+        => line.SourceDocumentLineId.HasValue && line.SourceDocumentLineId.Value != Guid.Empty
+            ? line.SourceDocumentLineId.Value.ToString()
+            : line.ProductId.ToString();
+
+    /// <summary>
+    /// Matches a requested put-away line to exactly one eligible source receipt line.
+    /// When a source-line ID is supplied it must match exactly; product-only matching is
+    /// only allowed when a single eligible row exists for that product.
+    /// </summary>
+    private static EligibleSourceReceiptLineDto MatchEligibleReceiptLine(
+        IReadOnlyCollection<EligibleSourceReceiptLineDto> eligibleLines,
+        Guid? requestedSourceDocumentLineId,
+        Guid requestedProductId)
+    {
+        if (requestedSourceDocumentLineId.HasValue && requestedSourceDocumentLineId.Value != Guid.Empty)
+        {
+            var exact = eligibleLines.FirstOrDefault(e => e.SourceDocumentLineId == requestedSourceDocumentLineId.Value);
+            if (exact == null)
+                throw new InvalidOperationException(
+                    $"Source receipt line '{requestedSourceDocumentLineId.Value}' is not part of the eligible source receipt.");
+
+            if (exact.ProductId != requestedProductId)
+                throw new InvalidOperationException(
+                    $"Source receipt line '{requestedSourceDocumentLineId.Value}' belongs to product '{exact.ProductId}', not product '{requestedProductId}'.");
+
+            return exact;
+        }
+
+        var candidates = eligibleLines.Where(e => e.ProductId == requestedProductId).ToList();
+        if (candidates.Count == 0)
+            throw new InvalidOperationException($"Line item for product '{requestedProductId}' is not part of the source receipt.");
+
+        if (candidates.Count > 1)
+            throw new InvalidOperationException(
+                $"Source line is ambiguous for product '{requestedProductId}': {candidates.Count} eligible receipt lines exist (for example, different batches). Supply the source document line ID.");
+
+        return candidates[0];
+    }
+
+    private static void ValidateRequestedBatchIdentity(CreatePutawayLineRequest request, EligibleSourceReceiptLineDto matched)
+    {
+        if (!string.IsNullOrWhiteSpace(request.BatchNumber) &&
+            !string.Equals(request.BatchNumber.Trim(), matched.BatchNumber?.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"Batch number '{request.BatchNumber}' does not match the source receipt line batch '{matched.BatchNumber}'.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.SerialNumber) &&
+            !string.Equals(request.SerialNumber.Trim(), matched.SerialNumber?.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"Serial number '{request.SerialNumber}' does not match the source receipt line serial '{matched.SerialNumber}'.");
+        }
+
+        if (request.ExpiryDate.HasValue &&
+            (!matched.ExpiryDate.HasValue || request.ExpiryDate.Value.Date != matched.ExpiryDate.Value.Date))
+        {
+            throw new InvalidOperationException(
+                $"Expiry date '{request.ExpiryDate:yyyy-MM-dd}' does not match the source receipt line expiry date '{matched.ExpiryDate:yyyy-MM-dd}'.");
+        }
+
+        if (request.UnitOfMeasureId.HasValue &&
+            matched.UnitOfMeasureId.HasValue &&
+            request.UnitOfMeasureId.Value != matched.UnitOfMeasureId.Value)
+        {
+            throw new InvalidOperationException(
+                $"Unit of measure '{request.UnitOfMeasureId}' does not match the source receipt line unit of measure '{matched.UnitOfMeasureId}'.");
+        }
+    }
+
+    private static void ValidateConfirmedLineIdentity(PutawayLine line, EligibleSourceReceiptLineDto matched)
+    {
+        if (!string.IsNullOrWhiteSpace(line.BatchNumber) &&
+            !string.Equals(line.BatchNumber.Trim(), matched.BatchNumber?.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"Putaway line batch '{line.BatchNumber}' does not match the source receipt line batch '{matched.BatchNumber}'.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(line.SerialNumber) &&
+            !string.Equals(line.SerialNumber.Trim(), matched.SerialNumber?.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"Putaway line serial '{line.SerialNumber}' does not match the source receipt line serial '{matched.SerialNumber}'.");
+        }
+
+        if (line.ExpiryDate.HasValue &&
+            (!matched.ExpiryDate.HasValue || line.ExpiryDate.Value.Date != matched.ExpiryDate.Value.Date))
+        {
+            throw new InvalidOperationException(
+                $"Putaway line expiry date '{line.ExpiryDate:yyyy-MM-dd}' does not match the source receipt line expiry date '{matched.ExpiryDate:yyyy-MM-dd}'.");
+        }
+    }
+
+    private sealed record ResolvedPutawayLine(
+        CreatePutawayLineRequest Request,
+        EligibleSourceReceiptLineDto EligibleLine);
 
     private async Task ValidateDestinationLocationAsync(Guid tenantId, Guid warehouseId, Guid destinationLocationId)
     {

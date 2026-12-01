@@ -64,6 +64,12 @@ public class PutawayRepository : IPutawayRepository
         await _context.Putaways.AddAsync(putaway);
     }
 
+    public Task AddLinesAsync(IEnumerable<PutawayLine> lines)
+    {
+        _context.PutawayLines.AddRange(lines);
+        return Task.CompletedTask;
+    }
+
     public Task UpdateAsync(Putaway putaway)
     {
         _context.Putaways.Update(putaway);
