@@ -137,7 +137,7 @@ export class StorePutawayRegisterComponent implements OnInit, OnDestroy {
       field: 'sourceDocumentNumber',
       header: 'RECEIPT # / REF',
       sortable: true,
-      format: (val, row) => val || row.sourceDocumentId || '—'
+      format: (val, row) => val || row.sourceDocumentType || 'Source Document'
     },
     {
       field: 'warehouseName',

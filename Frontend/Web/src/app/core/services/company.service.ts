@@ -1,26 +1,15 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable, map, of, catchError, throwError } from 'rxjs';
+import { Observable, map, catchError, throwError } from 'rxjs';
 import { buildApiUrl } from '../utils/api-url.util';
 import { ApiResponse } from '../models/auth.models';
 import { Company, Branch } from '../models/scope.models';
-import { AuthService } from '../auth/auth.service';
-
-const LOCAL_COMPANIES_PREFIX = 'apex_erp_tenant_companies_';
-const LOCAL_BRANCHES_PREFIX = 'apex_erp_company_branches_';
 
 @Injectable({
   providedIn: 'root'
 })
 export class CompanyService {
   private readonly http = inject(HttpClient);
-  private readonly authService = inject(AuthService, { optional: true });
-
-  private getTenantStorageKey(): string {
-    const user = this.authService?.currentUser?.();
-    return user?.tenantId || user?.username || 'default';
-  }
-
   getCompanies(): Observable<Company[]> {
     return this.http
       .get<ApiResponse<Company[] | { items: Company[] }>>(buildApiUrl('/companies'))
@@ -40,12 +29,7 @@ export class CompanyService {
           return list;
         }),
         catchError((err) => {
-          // Propagate authentic HTTP error responses (401, 403, 5xx) so caller
-          // can distinguish authorization/session/server errors from valid empty company lists.
-          if (err?.status !== 0 && err?.status != null) {
-            return throwError(() => err);
-          }
-          return of(this.getLocalCompanies());
+          return throwError(() => err);
         })
       );
   }
@@ -55,10 +39,7 @@ export class CompanyService {
       .get<ApiResponse<Company>>(buildApiUrl(`/companies/${companyId}`))
       .pipe(
         map(res => res?.data ?? null),
-        catchError(() => {
-          const comps = this.getLocalCompanies();
-          return of(comps.find(c => c.id === companyId) || null);
-        })
+        catchError(err => throwError(() => err))
       );
   }
 
@@ -75,16 +56,10 @@ export class CompanyService {
               list = (res.data as any).items;
             }
           }
-          if (list.length > 0) {
-            return list;
-          }
-          return this.getLocalBranches(companyId);
+          return list;
         }),
         catchError((err) => {
-          if (err?.status !== 0 && err?.status != null) {
-            return throwError(() => err);
-          }
-          return of(this.getLocalBranches(companyId));
+          return throwError(() => err);
         })
       );
   }
@@ -94,10 +69,7 @@ export class CompanyService {
       .get<ApiResponse<Branch>>(buildApiUrl(`/companies/${companyId}/branches/${branchId}`))
       .pipe(
         map(res => res?.data ?? null),
-        catchError(() => {
-          const brs = this.getLocalBranches(companyId);
-          return of(brs.find(b => b.id === branchId) || null);
-        })
+        catchError(err => throwError(() => err))
       );
   }
 
@@ -108,25 +80,7 @@ export class CompanyService {
       baseCurrencyId: dto.baseCurrencyId
     }).pipe(
       map(res => res.data),
-      catchError(err => {
-        if (err?.status !== 0 && err?.status != null) {
-          return throwError(() => err);
-        }
-
-        const newCompany: Company = {
-          id: 'comp-' + Math.random().toString(36).substring(2, 9),
-          tenantId: this.authService?.tenantId() || 'tenant-local',
-          name: dto.name.trim(),
-          code: dto.code.trim().toUpperCase(),
-          isActive: true,
-          currency: dto.currency || 'USD',
-          baseCurrencyId: dto.baseCurrencyId
-        };
-        const companies = this.getLocalCompanies();
-        companies.push(newCompany);
-        this.saveLocalCompanies(companies);
-        return of(newCompany);
-      })
+      catchError(err => throwError(() => err))
     );
   }
 
@@ -136,117 +90,8 @@ export class CompanyService {
       code: dto.code.trim().toUpperCase()
     }).pipe(
       map(res => res.data),
-      catchError(err => {
-        if (err?.status !== 0 && err?.status != null) {
-          return throwError(() => err);
-        }
-
-        const newBranch: Branch = {
-          id: 'br-' + Math.random().toString(36).substring(2, 9),
-          companyId,
-          name: dto.name.trim(),
-          code: dto.code.trim().toUpperCase(),
-          isActive: true
-        };
-
-        const branches = this.getLocalBranches(companyId);
-        branches.push(newBranch);
-        this.saveLocalBranches(companyId, branches);
-
-        return of(newBranch);
-      })
+      catchError(err => throwError(() => err))
     );
   }
 
-  initializeDefaultCompanyAndBranch(
-    tenantDisplayName?: string,
-    customParams?: {
-      companyName?: string;
-      companyCode?: string;
-      currency?: string;
-      branchName?: string;
-      branchCode?: string;
-    }
-  ): Observable<{ company: Company; branch: Branch }> {
-    const namePrefix = customParams?.companyName || (tenantDisplayName ? `${tenantDisplayName} (Pvt) Ltd` : 'Operating Enterprise (Pvt) Ltd');
-    const compCode = customParams?.companyCode || ((tenantDisplayName?.replace(/[^A-Za-z0-9]/g, '').substring(0, 4).toUpperCase() || 'MAIN') + '-MFG');
-    const currency = customParams?.currency || 'USD';
-    const brName = customParams?.branchName || (tenantDisplayName ? `${tenantDisplayName} Main Branch` : 'Main Headquarters');
-    const brCode = customParams?.branchCode || ((tenantDisplayName?.replace(/[^A-Za-z0-9]/g, '').substring(0, 4).toUpperCase() || 'MAIN') + '-BR01');
-
-    const company: Company = {
-      id: 'comp-' + Math.random().toString(36).substring(2, 9),
-      tenantId: this.authService?.tenantId() || 'tenant-local',
-      name: namePrefix,
-      code: compCode,
-      isActive: true,
-      currency: currency
-    };
-
-    const branch: Branch = {
-      id: 'br-' + Math.random().toString(36).substring(2, 9),
-      companyId: company.id,
-      name: brName,
-      code: brCode,
-      isActive: true
-    };
-
-    const companies = this.getLocalCompanies();
-    companies.push(company);
-    this.saveLocalCompanies(companies);
-
-    const branches = this.getLocalBranches(company.id);
-    branches.push(branch);
-    this.saveLocalBranches(company.id, branches);
-
-    return of({ company, branch });
-  }
-
-  private getLocalCompanies(): Company[] {
-    try {
-      if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
-        const stored = localStorage.getItem(LOCAL_COMPANIES_PREFIX + this.getTenantStorageKey());
-        if (stored) {
-          return JSON.parse(stored) as Company[];
-        }
-      }
-    } catch {
-      // Ignore storage errors
-    }
-    return [];
-  }
-
-  private saveLocalCompanies(companies: Company[]): void {
-    try {
-      if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
-        localStorage.setItem(LOCAL_COMPANIES_PREFIX + this.getTenantStorageKey(), JSON.stringify(companies));
-      }
-    } catch {
-      // Ignore storage errors
-    }
-  }
-
-  private getLocalBranches(companyId: string): Branch[] {
-    try {
-      if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
-        const stored = localStorage.getItem(LOCAL_BRANCHES_PREFIX + companyId);
-        if (stored) {
-          return JSON.parse(stored) as Branch[];
-        }
-      }
-    } catch {
-      // Ignore storage errors
-    }
-    return [];
-  }
-
-  private saveLocalBranches(companyId: string, branches: Branch[]): void {
-    try {
-      if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
-        localStorage.setItem(LOCAL_BRANCHES_PREFIX + companyId, JSON.stringify(branches));
-      }
-    } catch {
-      // Ignore storage errors
-    }
-  }
 }

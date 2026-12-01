@@ -41,7 +41,7 @@ export class CustomerWorkspaceLayoutComponent {
   readonly mobileMenuOpen = signal<boolean>(false);
 
   readonly tenantName = computed(() => {
-    return this.tenantContext.currentTenant()?.name || this.tenantContext.subdomain() || 'Alpha Manufacturing Ltd';
+    return this.tenantContext.currentTenant()?.name || this.tenantContext.subdomain() || 'Tenant unavailable';
   });
 
   readonly isOrganisation = computed(() => {

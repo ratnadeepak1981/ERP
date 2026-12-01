@@ -31,10 +31,10 @@ export class WorkspaceScopeService {
   readonly activeTenantName = computed(() => {
     const user = this.authService.currentUser();
     const subdomain = this.tenantHostService.currentSubdomain();
-    if (!user) return subdomain ? `${subdomain.toUpperCase()} Workspace` : 'Alpha Manufacturing Ltd';
+    if (!user) return subdomain ? `${subdomain.toUpperCase()} Workspace` : 'Tenant unavailable';
     if (user.tenantId === '11111111-1111-1111-1111-111111111111') return 'Tenant Alpha';
     if (user.tenantId === '22222222-2222-2222-2222-222222222222') return 'Tenant Beta';
-    return user.username ? `${user.username} Tenant` : (subdomain ? `${subdomain.toUpperCase()} Tenant` : 'Alpha Manufacturing Ltd');
+    return user.username ? `${user.username} Tenant` : (subdomain ? `${subdomain.toUpperCase()} Tenant` : 'Tenant unavailable');
   });
 
   readonly currentScopeDescription = computed<string>(() => {

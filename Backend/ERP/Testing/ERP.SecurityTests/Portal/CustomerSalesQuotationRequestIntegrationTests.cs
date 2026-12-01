@@ -420,6 +420,8 @@ public class CustomerSalesQuotationRequestIntegrationTests : IClassFixture<TestS
         Assert.Equal(HttpStatusCode.Created, resp1.StatusCode);
         var q1 = await resp1.ReadApiResponseDataAsync<SalesQuotationDto>(_jsonOpts);
         Assert.NotNull(q1);
+        Assert.Null(q1.InternalNotes);
+        Assert.DoesNotContain("[IdempotencyKey:", q1.CustomerRemarks ?? string.Empty);
 
         // Second call with same idempotency key -> 200 OK returning existing quote
         var resp2 = await client.PostAsJsonAsync(
@@ -436,6 +438,9 @@ public class CustomerSalesQuotationRequestIntegrationTests : IClassFixture<TestS
             var db = scope.ServiceProvider.GetRequiredService<DomainDbContext>();
             var count = await db.SalesQuotations.CountAsync(sq => sq.CustomerId == customerId);
             Assert.Equal(1, count);
+
+            var stored = await db.SalesQuotations.FirstAsync(sq => sq.CustomerId == customerId);
+            Assert.Contains(idempotencyKey, stored.InternalNotes);
         }
     }
 
@@ -669,11 +674,11 @@ public class CustomerSalesQuotationRequestIntegrationTests : IClassFixture<TestS
             req1.Status = SalesQuotationStatus.Submitted;
             db.SalesQuotations.Add(req1);
 
-            var so = Domain.Features.Sales.SalesOrder.SalesOrder.Create(
+            var so = global::Domain.Features.Sales.SalesOrder.SalesOrder.Create(
                 tenantId, companyId, branchId, customerId,
                 "SO-TEST-ORD-001",
-                DateTime.UtcNow.AddDays(7));
-            typeof(Domain.Features.Sales.SalesOrder.SalesOrder).GetProperty("Id")!.SetValue(so, soId);
+                deliveryDate: DateTime.UtcNow.AddDays(7));
+            typeof(global::Domain.Features.Sales.SalesOrder.SalesOrder).GetProperty("Id")!.SetValue(so, soId);
             db.SalesOrders.Add(so);
 
             var offer1 = SalesQuotation.Create(
@@ -719,7 +724,7 @@ public class CustomerSalesQuotationRequestIntegrationTests : IClassFixture<TestS
                 notes: "Cancelled inquiry",
                 internalNotes: "[RequestReviewStatus:Closed]");
             typeof(SalesQuotation).GetProperty("Id")!.SetValue(reqCancelled, requestCancelledId);
-            reqCancelled.Cancel();
+            reqCancelled.Cancel(Guid.NewGuid());
             db.SalesQuotations.Add(reqCancelled);
 
             await db.SaveChangesAsync();

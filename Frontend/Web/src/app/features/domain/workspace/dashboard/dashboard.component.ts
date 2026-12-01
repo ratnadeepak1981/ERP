@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal, computed } from '@angular/core';
+import { Component, OnInit, OnDestroy, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { ButtonModule } from 'primeng/button';
@@ -11,7 +11,13 @@ import { MasterDataService } from '../../../../core/services/master-data.service
 import { CompanyService } from '../../../../core/services/company.service';
 import { AuthService } from '../../../../core/auth/auth.service';
 import { TableColumn } from '../../../../shared/models/table-column.model';
-import { DemoSalesOrder } from '../demonstration/demonstration.model';
+import { SalesOrderService } from '../../../../core/services/sales-order.service';
+import { PurchaseOrderService } from '../../../../core/services/purchase-order.service';
+import { InventoryService } from '../../../../core/services/inventory.service';
+import { SalesOrderDto, SalesOrderStatus } from '../../../../core/models/sales-order.models';
+import { PurchaseOrderStatus } from '../../../../core/models/purchase-order.models';
+import { Subscription, forkJoin, of } from 'rxjs';
+import { catchError } from 'rxjs/operators';
 
 @Component({
   selector: 'app-dashboard',
@@ -28,11 +34,15 @@ import { DemoSalesOrder } from '../demonstration/demonstration.model';
   templateUrl: './dashboard.component.html',
   styleUrl: './dashboard.component.scss'
 })
-export class DashboardComponent implements OnInit {
+export class DashboardComponent implements OnInit, OnDestroy {
   readonly scopeService = inject(WorkspaceScopeService);
   readonly masterDataService = inject(MasterDataService);
   readonly companyService = inject(CompanyService);
   readonly authService = inject(AuthService);
+  readonly salesOrderService = inject(SalesOrderService);
+  readonly purchaseOrderService = inject(PurchaseOrderService);
+  readonly inventoryService = inject(InventoryService);
+  private readonly subs = new Subscription();
 
   readonly liveProductCount = signal<number>(0);
   readonly liveSupplierCount = signal<number>(0);
@@ -44,51 +54,75 @@ export class DashboardComponent implements OnInit {
     { label: 'Operations Overview' }
   ];
 
-  // Preserved for test compatibility and baseline operational layout
-  readonly kpiCards = [
-    {
-      title: 'Inventory Valuation',
-      value: '$245,890.00',
-      trend: '+12.5%',
-      trendPositive: true,
-      subtext: 'Across 3 warehouse zones',
-      icon: 'pi pi-box',
-      accentColor: '#0f6cbd'
-    },
-    {
-      title: 'Active Sales Orders',
-      value: '24 Orders',
-      trend: '$38,450.00',
-      trendPositive: true,
-      subtext: '4 awaiting shipment dispatch',
-      icon: 'pi pi-shopping-bag',
-      accentColor: '#107c41'
-    },
-    {
-      title: 'Open Purchase Orders',
-      value: '9 Orders',
-      trend: '$15,200.00',
-      trendPositive: false,
-      subtext: '2 pending GRN inspection',
-      icon: 'pi pi-shopping-cart',
-      accentColor: '#b74700'
-    },
-    {
-      title: 'Replenishment Signals',
-      value: '3 SKUs Low',
-      trend: 'Action Required',
-      trendPositive: false,
-      subtext: 'Reorder points triggered',
-      icon: 'pi pi-exclamation-circle',
-      accentColor: '#c42b1c'
-    }
-  ];
+  readonly loading = signal<boolean>(false);
+  readonly error = signal<string | null>(null);
+  readonly inventoryValue = signal<number>(0);
+  readonly lowStockCount = signal<number>(0);
+  readonly salesOrders = signal<SalesOrderDto[]>([]);
+  readonly purchaseOrders = signal<any[]>([]);
 
-  readonly recentOrdersColumns: TableColumn<DemoSalesOrder>[] = [
+  readonly kpiCards = computed(() => {
+    const currency = this.scopeService.selectedCompany()?.currency || 'LKR';
+    const activeSales = this.salesOrders().filter(order =>
+      Number(order.status) === SalesOrderStatus.Submitted ||
+      Number(order.status) === SalesOrderStatus.Confirmed ||
+      String(order.status).toLowerCase() === 'submitted' ||
+      String(order.status).toLowerCase() === 'confirmed'
+    );
+    const activeSalesValue = activeSales.reduce((sum, order) => sum + (Number(order.totalAmount) || 0), 0);
+    const openPurchases = this.purchaseOrders().filter(order =>
+      Number(order.status) === PurchaseOrderStatus.Submitted ||
+      Number(order.status) === PurchaseOrderStatus.Approved ||
+      String(order.status).toLowerCase() === 'submitted' ||
+      String(order.status).toLowerCase() === 'approved'
+    );
+    const openPurchaseValue = openPurchases.reduce((sum, order) => sum + (Number(order.totalAmount) || 0), 0);
+
+    return [
+      {
+        title: 'Inventory Valuation',
+        value: `${currency} ${this.inventoryValue().toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        trend: this.loading() ? 'Loading' : 'Current stock value',
+        trendPositive: true,
+        subtext: 'Persistent inventory ledger',
+        icon: 'pi pi-box',
+        accentColor: '#0f6cbd'
+      },
+      {
+        title: 'Active Sales Orders',
+        value: `${activeSales.length} Orders`,
+        trend: `${currency} ${activeSalesValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        trendPositive: true,
+        subtext: 'Submitted or confirmed',
+        icon: 'pi pi-shopping-bag',
+        accentColor: '#107c41'
+      },
+      {
+        title: 'Open Purchase Orders',
+        value: `${openPurchases.length} Orders`,
+        trend: `${currency} ${openPurchaseValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        trendPositive: false,
+        subtext: 'Submitted or approved',
+        icon: 'pi pi-shopping-cart',
+        accentColor: '#b74700'
+      },
+      {
+        title: 'Replenishment Signals',
+        value: `${this.lowStockCount()} SKUs Low`,
+        trend: this.lowStockCount() > 0 ? 'Action Required' : 'No Low Stock',
+        trendPositive: this.lowStockCount() === 0,
+        subtext: 'Current inventory threshold',
+        icon: 'pi pi-exclamation-circle',
+        accentColor: '#c42b1c'
+      }
+    ];
+  });
+
+  readonly recentOrdersColumns: TableColumn<SalesOrderDto>[] = [
     { field: 'orderNumber', header: 'Order #', width: '130px', sortable: true },
-    { field: 'customerName', header: 'Customer', sortable: true },
+    { field: 'customerId', header: 'Customer', sortable: true },
     { field: 'orderDate', header: 'Date', width: '110px' },
-    { field: 'itemCount', header: 'Items', width: '80px', align: 'center' },
+    { field: 'items', header: 'Items', width: '80px', align: 'center', format: (val: any) => String(val?.length ?? 0) },
     { field: 'totalAmount', header: 'Total Value', type: 'currency', align: 'right', sortable: true },
     {
       field: 'status',
@@ -108,29 +142,7 @@ export class DashboardComponent implements OnInit {
     }
   ];
 
-  readonly recentOrders: DemoSalesOrder[] = [
-    { id: '1', orderNumber: 'SO-2026-001', customerName: 'Apex Industrial Fab', orderDate: '2026-10-14', totalAmount: 4850.0, status: 'Confirmed', itemCount: 12, branch: 'Colombo' },
-    { id: '2', orderNumber: 'SO-2026-002', customerName: 'Ceylon Polymer Works', orderDate: '2026-10-14', totalAmount: 12300.5, status: 'Processing', itemCount: 45, branch: 'Colombo' },
-    { id: '3', orderNumber: 'SO-2026-003', customerName: 'Lanka Electrical Tech', orderDate: '2026-10-13', totalAmount: 2150.0, status: 'Shipped', itemCount: 5, branch: 'Colombo' },
-    { id: '4', orderNumber: 'SO-2026-004', customerName: 'Kelani Metal Products', orderDate: '2026-10-12', totalAmount: 9400.0, status: 'Fulfilled', itemCount: 30, branch: 'Colombo' },
-    { id: '5', orderNumber: 'SO-2026-005', customerName: 'Standard Packaging Ltd', orderDate: '2026-10-11', totalAmount: 1650.0, status: 'Draft', itemCount: 8, branch: 'Colombo' }
-  ];
-
-  // Transactions are strictly isolated to active operating company and branch
-  readonly displayedOrders = computed(() => {
-    // If no operating company is selected, do NOT display transactions
-    if (!this.scopeService.hasCompany()) {
-      return [];
-    }
-    const activeBranch = this.scopeService.selectedBranch();
-    if (activeBranch) {
-      return this.recentOrders.filter(o =>
-        o.branch.toLowerCase().includes(activeBranch.name.toLowerCase()) ||
-        activeBranch.name.toLowerCase().includes(o.branch.toLowerCase())
-      );
-    }
-    return this.recentOrders;
-  });
+  readonly displayedOrders = computed(() => this.salesOrders().slice(0, 5));
 
   // KPI cards reflect active scope status
   readonly displayedKpiCards = computed(() => {
@@ -174,11 +186,64 @@ export class DashboardComponent implements OnInit {
         }
       ];
     }
-    return this.kpiCards;
+    return this.kpiCards();
   });
 
   ngOnInit(): void {
     this.loadRealCounts();
+    this.loadScopedDashboard();
+    this.subs.add(
+      this.scopeService.scopeChange$.subscribe(() => this.loadScopedDashboard())
+    );
+  }
+
+  ngOnDestroy(): void {
+    this.subs.unsubscribe();
+  }
+
+  loadScopedDashboard(): void {
+    const company = this.scopeService.selectedCompany();
+    const branch = this.scopeService.selectedBranch();
+    if (!company || !branch) {
+      this.salesOrders.set([]);
+      this.purchaseOrders.set([]);
+      this.inventoryValue.set(0);
+      this.lowStockCount.set(0);
+      this.error.set(null);
+      this.loading.set(false);
+      return;
+    }
+
+    this.loading.set(true);
+    this.error.set(null);
+    forkJoin({
+      sales: this.salesOrderService.getOrders(company.id, branch.id).pipe(
+        catchError(err => {
+          this.error.set(err?.error?.message || err?.message || 'Failed to load scoped sales orders.');
+          return of([] as SalesOrderDto[]);
+        })
+      ),
+      purchases: this.purchaseOrderService.getOrders(company.id, branch.id).pipe(
+        catchError(err => {
+          this.error.set(err?.error?.message || err?.message || 'Failed to load scoped purchase orders.');
+          return of([]);
+        })
+      ),
+      inventory: this.inventoryService.getSummary().pipe(
+        catchError(err => {
+          this.error.set(err?.error?.message || err?.message || 'Failed to load inventory summary.');
+          return of(null);
+        })
+      )
+    }).subscribe({
+      next: ({ sales, purchases, inventory }) => {
+        this.salesOrders.set(sales);
+        this.purchaseOrders.set(purchases);
+        this.inventoryValue.set(inventory?.totalInventoryValue ?? 0);
+        this.lowStockCount.set(inventory?.lowStockItems ?? 0);
+        this.loading.set(false);
+      }
+    });
   }
 
   loadRealCounts(): void {

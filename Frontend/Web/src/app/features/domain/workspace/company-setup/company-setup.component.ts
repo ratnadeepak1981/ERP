@@ -7,7 +7,6 @@ import { FormsModule } from '@angular/forms';
 import { InputTextModule } from 'primeng/inputtext';
 import { SharedModule } from 'primeng/api';
 import { AppPageHeaderComponent } from '../../../../shared/components/page-header/page-header.component';
-import { AppStatusBadgeComponent } from '../../../../shared/components/status-badge/status-badge.component';
 import { AppLoadingStateComponent } from '../../../../shared/components/loading-state/loading-state.component';
 import { AppErrorStateComponent } from '../../../../shared/components/error-state/error-state.component';
 import { AppDataTableComponent } from '../../../../shared/components/data-table/data-table.component';
@@ -54,7 +53,6 @@ export interface IndustryProfileOption {
     InputTextModule,
     SharedModule,
     AppPageHeaderComponent,
-    AppStatusBadgeComponent,
     AppLoadingStateComponent,
     AppErrorStateComponent,
     AppDataTableComponent

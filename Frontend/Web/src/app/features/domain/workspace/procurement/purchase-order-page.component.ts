@@ -1333,7 +1333,7 @@ export class PurchaseOrderPageComponent implements OnInit, OnDestroy {
           return {
             ...line,
             productCode: line.productCode || line.productId,
-            productName: line.productName || `Product (${line.productId})`
+            productName: line.productName || 'Product'
           };
         }
       }

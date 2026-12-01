@@ -2303,7 +2303,7 @@ public class SalesQuotationService : ISalesQuotationService
             BaseTotalAmount = quotation.BaseTotalAmount,
             Notes = quotation.Notes,
             CustomerRemarks = CleanCustomerRemarks(quotation.CustomerRemarks),
-            InternalNotes = quotation.InternalNotes,
+            InternalNotes = CleanInternalNotes(quotation.InternalNotes),
             DeliveryAddressId = quotation.DeliveryAddressId,
             DeliveryAddressSnapshot = quotation.DeliveryAddressSnapshot,
             SubmittedByUserId = quotation.SubmittedByUserId,
@@ -2386,6 +2386,14 @@ public class SalesQuotationService : ISalesQuotationService
         var cleaned = System.Text.RegularExpressions.Regex.Replace(remarks, @"\[IdempotencyKey:[^\]]+\]", string.Empty);
         cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"\s*\|\s*\|+", " | ").Trim();
         cleaned = cleaned.Trim(' ', '|', '-');
+        return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned;
+    }
+
+    private static string? CleanInternalNotes(string? notes)
+    {
+        if (string.IsNullOrWhiteSpace(notes)) return notes;
+        var cleaned = System.Text.RegularExpressions.Regex.Replace(notes, @"\[IdempotencyKey:[^\]]+\]", string.Empty);
+        cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"(\r?\n){2,}", "$1").Trim();
         return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned;
     }
 

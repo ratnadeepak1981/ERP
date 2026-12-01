@@ -723,47 +723,23 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
             ? $"[Source:{request.SourceType}:{request.SourceEntityId.Value}]"
             : null;
 
-        // 3. Identify existing active Draft PR for the same idempotency key
-        // Note: For idemKey replays, return the exact existing PR.
-        // For sourceTag without idemKey, we evaluate stock assessment first to see if AdditionalPrRequiredQuantity is needed.
-        if (idemTag != null)
-        {
-            var existingPr = await _context.PurchaseRequisitions
-                .Include(pr => pr.Items)
-                .AsNoTracking()
-                .Where(pr => pr.TenantId == tenantId
-                          && pr.CompanyId == companyId
-                          && pr.IsActive
-                          && pr.Status != PurchaseRequisitionStatus.Cancelled
-                          && pr.Notes != null
-                          && pr.Notes.Contains(idemTag))
-                .OrderByDescending(pr => pr.RequisitionDate)
-                .FirstOrDefaultAsync();
-
-            if (existingPr != null)
-            {
-                var replayResult = await MapExistingToResultAsync(
-                    existingPr,
-                    isReused: true,
-                    message: $"Existing active Purchase Requisition '{existingPr.RequisitionNumber}' retrieved (idempotency key replay). Zero stock deducted or allocated.");
-                await RecordPrCreationAuditAsync(tenantId, companyId, branchId, request, replayResult, actorUserId, actorUserName, null);
-                return replayResult;
-            }
-        }
-
-        // 4. Resolve effective warehouse scope
+        // Resolve effective warehouse before replay matching so the replay identity
+        // is consistent for both optional and explicitly selected warehouses.
         Guid effectiveWarehouseId;
+        string effectiveWarehouseCode;
         if (request.WarehouseId.HasValue && request.WarehouseId.Value != Guid.Empty)
         {
             var wh = await _context.Warehouses
                 .AsNoTracking()
                 .FirstOrDefaultAsync(w => w.TenantId == tenantId && w.WarehouseId == request.WarehouseId.Value && w.IsActive);
 
-            if (wh == null || (wh.CompanyId.HasValue && wh.CompanyId.Value != companyId))
+            if (wh == null
+                || (wh.CompanyId.HasValue && wh.CompanyId.Value != companyId))
             {
                 throw new KeyNotFoundException($"Warehouse '{request.WarehouseId.Value}' not found in authorized company scope.");
             }
             effectiveWarehouseId = wh.WarehouseId;
+            effectiveWarehouseCode = wh.WarehouseCode;
         }
         else
         {
@@ -780,6 +756,59 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
                 throw new InvalidOperationException("No warehouse found for authorized company/branch scope.");
             }
             effectiveWarehouseId = companyWh.WarehouseId;
+            effectiveWarehouseCode = companyWh.WarehouseCode;
+        }
+
+        string scopedIdempotencyIdentity = idemKey == null
+            ? string.Empty
+            : BuildScopedReplenishmentIdentity(
+                tenantId,
+                companyId,
+                branchId,
+                effectiveWarehouseId,
+                request.SourceType,
+                request.SourceEntityId,
+                idemKey);
+        string scopedIdempotencyHash = scopedIdempotencyIdentity.Length == 0
+            ? string.Empty
+            : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scopedIdempotencyIdentity)))[..24];
+
+        // 3. Identify existing active Draft PR for the same idempotency key
+        // Note: For idemKey replays, return the exact existing PR.
+        // For sourceTag without idemKey, we evaluate stock assessment first to see if AdditionalPrRequiredQuantity is needed.
+        if (idemTag != null)
+        {
+            string replayHash = scopedIdempotencyHash;
+            var existingPr = await _context.PurchaseRequisitions
+                .Include(pr => pr.Items)
+                .AsNoTracking()
+                .Where(pr => pr.TenantId == tenantId
+                          && pr.CompanyId == companyId
+                          && pr.BranchId == branchId
+                          && pr.IsActive
+                          && pr.Status != PurchaseRequisitionStatus.Cancelled
+                          && (pr.RequisitionNumber.StartsWith($"PR-REPL-{replayHash}")
+                              || (!string.IsNullOrWhiteSpace(request.RequisitionNumber)
+                                  && pr.RequisitionNumber == request.RequisitionNumber.Trim()
+                                  && pr.Notes != null
+                                  && pr.Notes.Contains($"warehouse '{effectiveWarehouseCode}'")
+                                  && (sourceTag == null || pr.Notes.Contains(sourceTag)))
+                              || (pr.Notes != null
+                                  && pr.Notes.Contains(idemTag)
+                                  && pr.Notes.Contains($"warehouse '{effectiveWarehouseCode}'")
+                                  && (sourceTag == null || pr.Notes.Contains(sourceTag)))))
+                .OrderByDescending(pr => pr.RequisitionDate)
+                .FirstOrDefaultAsync();
+
+            if (existingPr != null)
+            {
+                var replayResult = await MapExistingToResultAsync(
+                    existingPr,
+                    isReused: true,
+                    message: $"Existing active Purchase Requisition '{existingPr.RequisitionNumber}' retrieved (idempotency key replay). Zero stock deducted or allocated.");
+                await RecordPrCreationAuditAsync(tenantId, companyId, branchId, request, replayResult, actorUserId, actorUserName, null);
+                return replayResult;
+            }
         }
 
         // 5. Run stock assessment using ConfirmedSalesOrder method when source is SalesOrder or SalesShipment
@@ -868,10 +897,12 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
                     .AsNoTracking()
                     .Where(pr => pr.TenantId == tenantId
                               && pr.CompanyId == companyId
+                              && pr.BranchId == branchId
                               && pr.IsActive
                               && pr.Status != PurchaseRequisitionStatus.Cancelled
                               && pr.Notes != null
-                              && pr.Notes.Contains(sourceTag))
+                              && pr.Notes.Contains(sourceTag)
+                              && pr.Notes.Contains($"warehouse '{effectiveWarehouseCode}'"))
                     .OrderByDescending(pr => pr.RequisitionDate)
                     .FirstOrDefaultAsync();
 
@@ -903,16 +934,33 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
         }
         else if (idemKey != null && idemTag != null)
         {
-            string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(idemKey)))[..12];
+            string hash = scopedIdempotencyHash;
             int cancelledCount = await _context.PurchaseRequisitions
-                .CountAsync(pr => pr.TenantId == tenantId && pr.CompanyId == companyId && pr.Notes != null && pr.Notes.Contains(idemTag) && pr.Status == PurchaseRequisitionStatus.Cancelled);
+                .CountAsync(pr => pr.TenantId == tenantId
+                               && pr.CompanyId == companyId
+                               && pr.BranchId == branchId
+                               && pr.RequisitionNumber.StartsWith($"PR-REPL-{hash}")
+                               && pr.Status == PurchaseRequisitionStatus.Cancelled);
             reqNumber = cancelledCount == 0 ? $"PR-REPL-{hash}".ToUpperInvariant() : $"PR-REPL-{hash}-A{cancelledCount + 1}".ToUpperInvariant();
         }
         else if (sourceTag != null)
         {
-            string shortId = request.SourceEntityId!.Value.ToString("N")[..8].ToUpperInvariant();
+            string sourceScopeIdentity = BuildScopedReplenishmentIdentity(
+                tenantId,
+                companyId,
+                branchId,
+                effectiveWarehouseId,
+                request.SourceType,
+                request.SourceEntityId,
+                null);
+            string shortId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sourceScopeIdentity)))[..12];
             int existingCount = await _context.PurchaseRequisitions
-                .CountAsync(pr => pr.TenantId == tenantId && pr.CompanyId == companyId && pr.Notes != null && pr.Notes.Contains(sourceTag));
+                .CountAsync(pr => pr.TenantId == tenantId
+                               && pr.CompanyId == companyId
+                               && pr.BranchId == branchId
+                               && pr.Notes != null
+                               && pr.Notes.Contains(sourceTag)
+                               && pr.Notes.Contains($"warehouse '{effectiveWarehouseCode}'"));
             reqNumber = existingCount == 0 ? $"PR-REPL-{shortId}".ToUpperInvariant() : $"PR-REPL-{shortId}-P{existingCount + 1}".ToUpperInvariant();
         }
         else
@@ -928,10 +976,17 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
                 .AsNoTracking()
                 .FirstOrDefaultAsync(pr => pr.TenantId == tenantId
                                         && pr.CompanyId == companyId
+                                        && pr.BranchId == branchId
                                         && pr.IsActive
                                         && pr.Status != PurchaseRequisitionStatus.Cancelled
-                                        && pr.Notes != null
-                                        && pr.Notes.Contains(idemTag));
+                                        && ((pr.RequisitionNumber == reqNumber
+                                             && pr.Notes != null
+                                             && pr.Notes.Contains($"warehouse '{effectiveWarehouseCode}'")
+                                             && (sourceTag == null || pr.Notes.Contains(sourceTag)))
+                                            || (pr.Notes != null
+                                                && pr.Notes.Contains(idemTag)
+                                                && pr.Notes.Contains($"warehouse '{effectiveWarehouseCode}'")
+                                                && (sourceTag == null || pr.Notes.Contains(sourceTag)))));
 
             if (activeWinner != null)
             {
@@ -944,18 +999,13 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
             }
         }
 
-        // 9. Assemble structured Notes with audit and idempotency headers
+        // 9. Assemble business-facing Notes. Idempotency and source GUIDs remain
+        // implementation metadata and must not be persisted in PR Notes.
         string sourceRef = request.SourceType != ReplenishmentSourceType.Manual
             ? $"[{request.SourceType}" + (!string.IsNullOrWhiteSpace(request.SourceDocumentNumber) ? $" {request.SourceDocumentNumber}" : "") + "]"
             : "[Replenishment]";
 
-        var auditTags = new List<string>();
-        if (idemTag != null) auditTags.Add(idemTag);
-        if (sourceTag != null) auditTags.Add(sourceTag);
-        auditTags.Add(sourceRef);
-
-        string notesHeader = string.Join(" ", auditTags);
-        string notes = $"{notesHeader} Stock replenishment for warehouse '{assessment.WarehouseCode}'." +
+        string notes = $"{sourceRef} Stock replenishment for warehouse '{assessment.WarehouseCode}'." +
                        (!string.IsNullOrWhiteSpace(request.Notes) ? $" {request.Notes.Trim()}" : "");
 
         var prCreateRequest = new CreatePurchaseRequisitionRequest
@@ -985,7 +1035,13 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
             var collisionWinner = await _context.PurchaseRequisitions
                 .Include(pr => pr.Items)
                 .AsNoTracking()
-                .FirstOrDefaultAsync(pr => pr.TenantId == tenantId && pr.CompanyId == companyId && pr.RequisitionNumber == reqNumber);
+                .FirstOrDefaultAsync(pr => pr.TenantId == tenantId
+                                        && pr.CompanyId == companyId
+                                        && pr.BranchId == branchId
+                                        && pr.RequisitionNumber == reqNumber
+                                        && pr.Notes != null
+                                        && pr.Notes.Contains($"warehouse '{effectiveWarehouseCode}'")
+                                        && (sourceTag == null || pr.Notes.Contains(sourceTag)));
 
             if (collisionWinner != null)
             {
@@ -1351,6 +1407,26 @@ public class InventoryReplenishmentEngine : IInventoryReplenishmentEngine
         ReplenishmentAssessmentMethod.MaximumStock => "Maximum Stock Level",
         _ => "Manual / On-Demand"
     };
+
+    private static string BuildScopedReplenishmentIdentity(
+        Guid tenantId,
+        Guid companyId,
+        Guid branchId,
+        Guid warehouseId,
+        ReplenishmentSourceType sourceType,
+        Guid? sourceEntityId,
+        string? idempotencyKey)
+    {
+        return string.Join("|",
+            "inventory-replenishment",
+            tenantId.ToString("D"),
+            companyId.ToString("D"),
+            branchId.ToString("D"),
+            warehouseId.ToString("D"),
+            sourceType.ToString(),
+            sourceEntityId?.ToString("D") ?? "none",
+            idempotencyKey ?? "none");
+    }
 
     private async Task<DraftPurchaseRequisitionResult> MapExistingToResultAsync(
         PurchaseRequisition pr,

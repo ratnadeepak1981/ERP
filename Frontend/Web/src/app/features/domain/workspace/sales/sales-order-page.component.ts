@@ -264,13 +264,15 @@ export class SalesOrderPageComponent implements OnInit, OnDestroy {
     const isReadOnly = this.isReadOnlyMode();
     const addressOptions = this.customerAddresses().map(ca => {
       const addr = ca.address;
-      const label = addr ? `${addr.addressName} — ${addr.addressLine1}, ${addr.city}` : ca.addressId;
+      const label = addr
+        ? `${addr.addressName} — ${addr.addressLine1}, ${addr.city}`
+        : 'Saved Delivery Address';
       return { label: ca.isDefault ? `★ ${label} (Default)` : label, value: ca.addressId };
     });
     const currentOrderAddrId = this.currentOrder()?.deliveryAddressId;
     if (currentOrderAddrId && !addressOptions.some(a => a.value === currentOrderAddrId)) {
       const snap = this.currentOrder()?.deliveryAddressSnapshot;
-      addressOptions.unshift({ label: snap || currentOrderAddrId, value: currentOrderAddrId });
+      addressOptions.unshift({ label: snap || 'Saved Delivery Address', value: currentOrderAddrId });
     }
     const customerOptions = this.customers().map(c => ({
       label: `${c.customerName} (${c.customerCode})`,
@@ -280,7 +282,7 @@ export class SalesOrderPageComponent implements OnInit, OnDestroy {
     const currentOrd = this.currentOrder();
     if (currentOrd?.customerId && !customerOptions.some(o => o.value === currentOrd.customerId)) {
       customerOptions.unshift({
-        label: currentOrd.customerName ? currentOrd.customerName : currentOrd.customerId,
+        label: currentOrd.customerName || 'Standard Customer',
         value: currentOrd.customerId
       });
     }

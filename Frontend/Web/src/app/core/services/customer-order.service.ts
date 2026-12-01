@@ -1,6 +1,6 @@
 ﻿import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { Observable, map, of, catchError } from 'rxjs';
+import { Observable, map } from 'rxjs';
 import { buildApiUrl } from '../utils/api-url.util';
 import { ApiResponse } from '../models/auth.models';
 import { CustomerOrderSummaryDto, CustomerDashboardDto } from '../models/customer-order.models';
@@ -26,8 +26,7 @@ export class CustomerOrderService {
     return this.http
       .get<ApiResponse<CustomerOrderSummaryDto[]>>(buildApiUrl('/portal/customer/orders'), { params })
       .pipe(
-        map(res => res?.data || []),
-        catchError(() => of([]))
+        map(res => res?.data || [])
       );
   }
 
@@ -43,8 +42,7 @@ export class CustomerOrderService {
     return this.http
       .get<ApiResponse<CustomerDashboardDto>>(buildApiUrl('/portal/customer/dashboard'), { params })
       .pipe(
-        map(res => res?.data || null),
-        catchError(() => of(null))
+        map(res => res?.data || null)
       );
   }
 }
