@@ -1,7 +1,7 @@
 import { Component, signal, inject, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router, ActivatedRoute, RouterLink } from '@angular/router';
+import { Router, ActivatedRoute } from '@angular/router';
 import { InputTextModule } from 'primeng/inputtext';
 import { ButtonModule } from 'primeng/button';
 import { PasswordModule } from 'primeng/password';
@@ -12,7 +12,7 @@ import { sanitizeReturnUrl } from '../../../../core/utils/return-url.util';
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, InputTextModule, ButtonModule, PasswordModule],
+  imports: [CommonModule, FormsModule, InputTextModule, ButtonModule, PasswordModule],
   templateUrl: './login.component.html',
   styleUrl: './login.component.scss'
 })
@@ -62,48 +62,6 @@ export class LoginComponent implements OnInit {
         this.loading.set(false);
         const serverMsg = err?.error?.message || err?.message || 'Unable to connect to authentication server.';
         this.errorMessage.set(serverMsg);
-      }
-    });
-  }
-
-  onQuickFill(email: string, pass: string): void {
-    this.email = email;
-    this.password = pass;
-    this.errorMessage.set('');
-  }
-
-  onDevQuickLogin(): void {
-    this.loading.set(true);
-    this.errorMessage.set('');
-
-    this.authService.loginTest('admin', '123').subscribe({
-      next: (response) => {
-        this.loading.set(false);
-        if (response?.succeeded) {
-          this.navigateAfterLogin();
-        } else {
-          this.errorMessage.set(response?.message || 'Test authentication failed.');
-        }
-      },
-      error: (err) => {
-        this.loading.set(false);
-        // Development offline fallback: allow instant frontend testing even when backend is offline
-        const devSession = {
-          userId: '00000000-0000-0000-0000-000000000001',
-          username: 'admin',
-          email: 'admin@tenant.local',
-          tenantId: '61e94509-46c4-4148-bdbd-c5e8fc094df0',
-          roles: ['Tenant Admin'],
-          permissions: ['Product.Read', 'Product.Write', 'Company.Read', 'Company.Write'],
-          token: 'mock-offline-dev-token'
-        };
-        try {
-          localStorage.setItem('apex_erp_session', JSON.stringify(devSession));
-          this.authService.currentUser.set(devSession);
-          this.navigateAfterLogin();
-        } catch {
-          this.errorMessage.set(err?.error?.message || err?.message || 'Dev login endpoint failed.');
-        }
       }
     });
   }

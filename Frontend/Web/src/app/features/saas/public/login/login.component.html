@@ -63,51 +63,5 @@
         [loading]="loading()"
       ></p-button>
     </form>
-
-    <!-- Quick Seeded Credentials Testing Helpers -->
-    <div class="quick-credentials-panel">
-      <span class="quick-title">Quick Test Credentials (.NET Backend Seeder)</span>
-      <div class="quick-chips">
-        <button
-          type="button"
-          class="chip-btn"
-          (click)="onQuickFill('admin@platform.local', '123')"
-          title="Platform Administrator"
-        >
-          <i class="pi pi-shield"></i> Platform Admin
-        </button>
-        <button
-          type="button"
-          class="chip-btn"
-          (click)="onQuickFill('platformstaff@platform.local', '123')"
-          title="Platform Staff"
-        >
-          <i class="pi pi-users"></i> Platform Staff
-        </button>
-        <button
-          type="button"
-          class="chip-btn"
-          (click)="onQuickFill('admin_a@tenant.local', '123')"
-          title="Tenant Administrator"
-        >
-          <i class="pi pi-building"></i> Tenant Admin
-        </button>
-      </div>
-
-      <div class="dev-quick-action">
-        <button
-          type="button"
-          class="dev-btn"
-          (click)="onDevQuickLogin()"
-          title="Direct RS256 token verification using backend login-test"
-        >
-          <i class="pi pi-bolt"></i> Verify Live RS256 Token (login-test)
-        </button>
-      </div>
-    </div>
-
-    <div class="login-footer">
-      <p>New manufacturing organization? <a routerLink="/register">Register your tenant</a></p>
-    </div>
   </div>
 </div>

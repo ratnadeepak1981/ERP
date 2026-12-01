@@ -14,8 +14,7 @@ public class EmailTemplateEngineTests
 
     public EmailTemplateEngineTests()
     {
-        // Standard template folder root: Z:\ERP\Backend\Views\Templates
-        _engine = new EmailTemplateEngine(NullLogger<EmailTemplateEngine>.Instance, @"Z:\ERP\Backend\Views\Templates");
+        _engine = new EmailTemplateEngine(NullLogger<EmailTemplateEngine>.Instance);
     }
 
     [Fact]
@@ -49,7 +48,7 @@ public class EmailTemplateEngineTests
 
         // Verify CSS Inlining has populated style tags on classes
         Assert.Contains(@"style=""background-color: #0f6cbd;", renderedHtml);
-        Assert.Contains(@"style=""color: #0f172a;", renderedHtml);
+        Assert.Contains(@"style=""background-color: #107c41;", renderedHtml);
         Assert.Contains("APPROVED", renderedHtml);
     }
 
@@ -99,5 +98,33 @@ public class EmailTemplateEngineTests
         var html = await engine.RenderAsync("PurchaseOrder/PurchaseOrderEmail", model);
         Assert.NotNull(html);
         Assert.Contains("PO-2026-6506", html);
+    }
+
+    [Fact]
+    public async Task RenderAsync_WithRelativeCustomDirectory_ResolvesFromApplicationBaseDirectory()
+    {
+        var engine = new EmailTemplateEngine(
+            NullLogger<EmailTemplateEngine>.Instance,
+            Path.Combine("Views", "Templates"));
+
+        var html = await engine.RenderAsync(
+            "PurchaseOrder/PurchaseOrderEmail",
+            new Dictionary<string, string?>());
+
+        Assert.Contains("APPROVED", html);
+    }
+
+    [Fact]
+    public void Constructor_WithMissingCustomDirectory_ThrowsActionableDirectoryNotFoundException()
+    {
+        var missingDirectory = Path.Combine(
+            Path.GetTempPath(),
+            $"missing-email-templates-{Guid.NewGuid():N}");
+
+        var exception = Assert.Throws<DirectoryNotFoundException>(() =>
+            new EmailTemplateEngine(NullLogger<EmailTemplateEngine>.Instance, missingDirectory));
+
+        Assert.Contains(Path.GetFullPath(missingDirectory), exception.Message);
+        Assert.Contains("Views/Templates", exception.Message);
     }
 }
