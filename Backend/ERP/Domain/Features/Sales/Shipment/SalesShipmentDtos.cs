@@ -166,6 +166,10 @@ public class SalesShipmentItemDto
 
     public Guid ProductId { get; set; }
 
+    public string? ProductCode { get; set; }
+
+    public string? ProductName { get; set; }
+
     public Guid WarehouseId { get; set; }
 
     public Guid WarehouseLocationId { get; set; }
