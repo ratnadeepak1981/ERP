@@ -2,7 +2,6 @@ import { Component, signal, inject, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ButtonModule } from 'primeng/button';
 import { PageHeaderComponent } from '../../../../shared/components/page-header/page-header.component';
-import { StatusBadgeComponent } from '../../../../shared/components/status-badge/status-badge.component';
 import { LoadingStateComponent } from '../../../../shared/components/loading-state/loading-state.component';
 import { ErrorStateComponent } from '../../../../shared/components/error-state/error-state.component';
 import { AuthService } from '../../../../core/auth/auth.service';
@@ -25,7 +24,6 @@ interface EndpointTest {
     CommonModule,
     ButtonModule,
     PageHeaderComponent,
-    StatusBadgeComponent,
     LoadingStateComponent,
     ErrorStateComponent
   ],

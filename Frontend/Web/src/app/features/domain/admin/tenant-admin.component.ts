@@ -3,13 +3,12 @@ import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { ButtonModule } from 'primeng/button';
 import { PageHeaderComponent } from '../../../shared/components/page-header/page-header.component';
-import { StatusBadgeComponent } from '../../../shared/components/status-badge/status-badge.component';
 import { AuthService } from '../../../core/auth/auth.service';
 
 @Component({
   selector: 'app-tenant-admin',
   standalone: true,
-  imports: [CommonModule, RouterLink, ButtonModule, PageHeaderComponent, StatusBadgeComponent],
+  imports: [CommonModule, RouterLink, ButtonModule, PageHeaderComponent],
   template: `
     <div class="tenant-admin-page">
       <app-page-header
