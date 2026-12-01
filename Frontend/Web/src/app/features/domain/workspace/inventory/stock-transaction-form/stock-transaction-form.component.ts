@@ -149,6 +149,26 @@ export class StockTransactionFormComponent implements OnInit, OnDestroy {
   readonly viewIssue = signal<StockIssueDto | null>(null);
   readonly isReceiptEligibleForPutaway = signal<boolean>(false);
 
+  // The stock transaction APIs return the internal SourceDocumentId when no external reference was
+  // supplied. Internal identifiers must never be presented as an external business reference.
+  private static readonly internalIdPattern =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  readonly receiptSourceDocumentReference = computed(() =>
+    this.resolveSourceDocumentReference(this.viewReceipt()?.sourceDocumentReference, 'None (Direct Inbound)')
+  );
+
+  readonly issueSourceDocumentReference = computed(() =>
+    this.resolveSourceDocumentReference(this.viewIssue()?.sourceDocumentReference, 'None (Direct Issue)')
+  );
+
+  private resolveSourceDocumentReference(reference: string | null | undefined, fallback: string): string {
+    if (!reference || !reference.trim() || StockTransactionFormComponent.internalIdPattern.test(reference.trim())) {
+      return fallback;
+    }
+    return reference;
+  }
+
   // Configuration options depending on transaction type
   readonly isReceipt = computed(() => this._transactionType() === 'receipt');
   readonly isIssue = computed(() => this._transactionType() === 'issue');
