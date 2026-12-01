@@ -75,7 +75,7 @@ public class SalesShipmentService : ISalesShipmentService
         foreach (var s in shipments)
         {
             var order = await _salesOrderRepository.GetByIdAsync(tenantId, companyId, s.BranchId, s.SalesOrderId);
-            dtos.Add(MapToDto(s, order?.OrderNumber ?? string.Empty));
+            dtos.Add(await MapToDtoWithProductDetailsAsync(s, order?.OrderNumber ?? string.Empty));
         }
         return dtos;
     }
@@ -100,7 +100,7 @@ public class SalesShipmentService : ISalesShipmentService
         if (shipment == null) return null;
 
         var order = await _salesOrderRepository.GetByIdAsync(tenantId, companyId, shipment.BranchId, shipment.SalesOrderId);
-        return MapToDto(shipment, order?.OrderNumber ?? string.Empty);
+        return await MapToDtoWithProductDetailsAsync(shipment, order?.OrderNumber ?? string.Empty);
     }
 
     public async Task<SalesShipmentDto> CreateFromOrderAsync(
@@ -979,6 +979,34 @@ public class SalesShipmentService : ISalesShipmentService
                 Notes = i.Notes
             }).ToList()
         };
+    }
+
+    private async Task<SalesShipmentDto> MapToDtoWithProductDetailsAsync(
+        SalesShipment shipment,
+        string orderNumber)
+    {
+        var dto = MapToDto(shipment, orderNumber);
+        var productsById = new Dictionary<Guid, Product>();
+
+        foreach (var productId in dto.Items.Select(item => item.ProductId).Distinct())
+        {
+            var product = await _productRepository.GetByIdAsync(shipment.TenantId, productId);
+            if (product != null)
+            {
+                productsById.Add(productId, product);
+            }
+        }
+
+        foreach (var item in dto.Items)
+        {
+            if (productsById.TryGetValue(item.ProductId, out var product))
+            {
+                item.ProductCode = product.ProductCode;
+                item.ProductName = product.ProductName;
+            }
+        }
+
+        return dto;
     }
 
     private async Task EnsureInvoiceCreatedAsync(Guid tenantId, Guid companyId, Guid branchId, SalesShipment shipment)

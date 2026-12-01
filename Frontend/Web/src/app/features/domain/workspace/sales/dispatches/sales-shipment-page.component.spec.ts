@@ -259,6 +259,24 @@ describe('SalesShipmentPageComponent', () => {
     expect(component.canDispatchShipment()).toBe(true);
   });
 
+  it('should render Product Code and Product Description returned by the saved Dispatch Note', () => {
+    fixture.detectChanges();
+    vi.spyOn(shipmentService, 'getShipment').mockReturnValue(of(mockShipment));
+    component.mode.set('view');
+
+    component.loadShipment(mockShipment.id);
+    fixture.detectChanges();
+
+    const row = fixture.nativeElement.querySelector(
+      '.picking-grid-section .erp-editable-grid tbody tr.erp-table-row'
+    ) as HTMLTableRowElement | null;
+    expect(row).not.toBeNull();
+    const renderedText = row?.textContent ?? '';
+    expect(renderedText).toContain('ITEM-001');
+    expect(renderedText).toContain('Solar Panel 400W');
+    expect(component.workingLines()[0].quantityDispatched).toBe(5);
+  });
+
   it('should detect shortages and calculate shortage counts correctly', () => {
     vi.spyOn(shipmentService, 'getOrderDispatchAvailability').mockReturnValue(of(mockAvailabilityShortage));
 
