@@ -58,7 +58,7 @@ describe('TenantLayoutComponent', () => {
   });
 
   it('should create and render tenant name in header', () => {
-    expect(component.currentTenantName()).toBe('Alpha Manufacturing Ltd');
+    expect(component.currentTenantName()).toBe('Loading tenant...');
   });
 
   it('should toggle sidebar collapsed state', () => {

@@ -397,7 +397,7 @@ export class SalesOrderRegisterComponent implements OnInit, OnDestroy {
             customerName:
               order.customerName ||
               match?.customerName ||
-              (order.customerId ? `Customer (${order.customerId.substring(0, 8)})` : 'Standard Customer')
+              'Standard Customer'
           };
         });
 

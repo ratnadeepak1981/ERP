@@ -874,7 +874,7 @@ export class GoodsReceiptPageComponent implements OnInit, AfterViewInit, OnDestr
 
       const productName = !isGenericName
         ? item.productName!
-        : (cachedProd?.productName || (cachedProd?.productCode ? cachedProd.productName : (item.productId ? `Product (${item.productId})` : 'Product')));
+        : (cachedProd?.productName || 'Product');
 
       const unitOfMeasure = item.unitOfMeasureCode || cachedProd?.unitOfMeasure || '';
       const unitOfMeasureId = item.unitOfMeasureId ?? cachedProd?.unitOfMeasureId ?? null;
@@ -970,7 +970,7 @@ export class GoodsReceiptPageComponent implements OnInit, AfterViewInit, OnDestr
           : l.productCode;
 
         const enrichedName = isGenericName
-          ? (prod?.productName || (prod?.productCode ? prod.productName : (l.productId ? `Product (${l.productId})` : l.productName)))
+          ? (prod?.productName || 'Product')
           : l.productName;
 
         const enrichedUom = (!l.unitOfMeasure && prod?.unitOfMeasure)
@@ -1200,7 +1200,7 @@ export class GoodsReceiptPageComponent implements OnInit, AfterViewInit, OnDestr
 
         const productName = !isGenericName
           ? l.productName!
-          : (cachedProd?.productName || (cachedProd?.productCode ? cachedProd.productName : (l.productId ? `Product (${l.productId})` : 'Material')));
+          : (cachedProd?.productName || 'Product');
 
         const unitOfMeasure = l.unitOfMeasure || cachedProd?.unitOfMeasure || '';
         const unitOfMeasureId = l.unitOfMeasureId ?? cachedProd?.unitOfMeasureId ?? null;

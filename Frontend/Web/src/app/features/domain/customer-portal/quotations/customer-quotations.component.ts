@@ -7,7 +7,6 @@ import { AppPageHeaderComponent } from '../../../../shared/components/page-heade
 import { AppDataTableComponent } from '../../../../shared/components/data-table/data-table.component';
 import { AppLoadingStateComponent } from '../../../../shared/components/loading-state/loading-state.component';
 import { AppErrorStateComponent } from '../../../../shared/components/error-state/error-state.component';
-import { AppEmptyStateComponent } from '../../../../shared/components/empty-state/empty-state.component';
 import { CustomerQuotationService } from '../../../../core/services/customer-quotation.service';
 import { AuthService } from '../../../../core/auth/auth.service';
 import { TenantContextService } from '../../../../core/services/tenant-context.service';
@@ -29,7 +28,6 @@ import { DataTableColumn, DataTableAction } from '../../../../shared/models/data
     AppDataTableComponent,
     AppLoadingStateComponent,
     AppErrorStateComponent,
-    AppEmptyStateComponent
   ],
   template: `
     <div class="customer-quotations-page">

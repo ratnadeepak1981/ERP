@@ -464,7 +464,7 @@ export class CustomerDashboardComponent implements OnInit {
   });
 
   readonly tenantName = computed(() => {
-    return this.tenantContext.currentTenant()?.name || this.tenantContext.subdomain() || 'Alpha Manufacturing Ltd';
+    return this.tenantContext.currentTenant()?.name || this.tenantContext.subdomain() || 'Tenant unavailable';
   });
 
   readonly recentOrders = signal<RecentOrderRow[]>([]);

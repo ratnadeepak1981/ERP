@@ -12,7 +12,6 @@ import { Router, RouterModule } from '@angular/router';
 import { ButtonModule } from 'primeng/button';
 import { InputTextModule } from 'primeng/inputtext';
 import { AppPageHeaderComponent } from '../../../../../shared/components/page-header/page-header.component';
-import { AppDataTableComponent } from '../../../../../shared/components/data-table/data-table.component';
 import { DataTableColumn, DataTableAction } from '../../../../../shared/models/data-table-config.model';
 import { AppStatusBadgeComponent } from '../../../../../shared/components/status-badge/status-badge.component';
 import { AppLoadingStateComponent } from '../../../../../shared/components/loading-state/loading-state.component';
@@ -60,7 +59,6 @@ export interface CategoryNodeState {
     ButtonModule,
     InputTextModule,
     AppPageHeaderComponent,
-    AppDataTableComponent,
     AppStatusBadgeComponent,
     AppLoadingStateComponent,
     AppEmptyStateComponent,

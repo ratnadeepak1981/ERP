@@ -157,6 +157,14 @@
   </div>
 
   <!-- KPI Cards Grid (Preserving existing element for test compatibility) -->
+  @if (loading()) {
+    <div class="erp-card">Loading scoped dashboard data...</div>
+  } @else if (error(); as message) {
+    <div class="erp-card">
+      <strong>Dashboard data unavailable</strong>
+      <p>{{ message }}</p>
+    </div>
+  }
   <section class="kpi-grid">
     @for (kpi of displayedKpiCards(); track kpi.title) {
       <div class="kpi-card erp-card">

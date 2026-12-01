@@ -3,8 +3,6 @@ import { CommonModule } from '@angular/common';
 import { ButtonModule } from 'primeng/button';
 import { DialogModule } from 'primeng/dialog';
 import { AppPageHeaderComponent } from '../../../../shared/components/page-header/page-header.component';
-import { AppDataTableComponent } from '../../../../shared/components/data-table/data-table.component';
-import { AppStatusBadgeComponent } from '../../../../shared/components/status-badge/status-badge.component';
 import { AppErrorStateComponent } from '../../../../shared/components/error-state/error-state.component';
 import { TableColumn } from '../../../../shared/models/table-column.model';
 import { DemoSalesOrder } from './demonstration.model';
@@ -37,8 +35,6 @@ export type ShowcaseTab =
     ButtonModule,
     DialogModule,
     AppPageHeaderComponent,
-    AppDataTableComponent,
-    AppStatusBadgeComponent,
     AppErrorStateComponent,
     CatalogueSectionComponent,
     ReadonlyTableSectionComponent,

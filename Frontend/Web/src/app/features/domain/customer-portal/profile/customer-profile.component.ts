@@ -43,10 +43,6 @@ import { TenantContextService } from '../../../../core/services/tenant-context.s
             <span class="detail-value font-mono">{{ userEmail() }}</span>
           </div>
 
-          <div class="detail-block">
-            <span class="detail-label">Security Identifier</span>
-            <span class="detail-value font-mono">{{ userId() }}</span>
-          </div>
 
           <div class="detail-block">
             <span class="detail-label">Portal Scope</span>
@@ -195,6 +191,6 @@ export class CustomerProfileComponent {
   });
 
   readonly tenantName = computed(() => {
-    return this.tenantContext.currentTenant()?.name || this.tenantContext.subdomain() || 'Alpha Manufacturing Ltd';
+    return this.tenantContext.currentTenant()?.name || this.tenantContext.subdomain() || 'Tenant unavailable';
   });
 }

@@ -117,6 +117,12 @@ describe('StockReceiptRegisterComponent', () => {
     expect(component.filteredReceipts().length).toBe(0);
   });
 
+  it('should display only the stock receipt number in the register column', () => {
+    const receiptColumn = component.columns.find(column => column.field === 'receiptNumber');
+    expect(receiptColumn).toBeTruthy();
+    expect(receiptColumn!.format!('REC-2026-0001', mockReceipts[0])).toBe('REC-2026-0001');
+  });
+
   it('should filter stock receipts by search term', () => {
     fixture.detectChanges();
     component.searchTerm.set('ALU-002');

@@ -166,7 +166,7 @@
             <input
               type="text"
               class="erp-form-input readonly-input"
-              [value]="currentRecord()?.sourceDocumentNumber || currentRecord()?.sourceDocumentId || '—'"
+              [value]="currentRecord()?.sourceDocumentNumber || currentRecord()?.sourceDocumentType || 'Source Document'"
               readonly
             />
           }

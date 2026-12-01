@@ -642,7 +642,7 @@ describe('GoodsReceiptPageComponent', () => {
       const lines = component.workingLines();
       expect(lines.length).toBe(1);
       expect(lines[0].productCode).toBe('unknown-uuid-999');
-      expect(lines[0].productName).toBe('Product (unknown-uuid-999)');
+      expect(lines[0].productName).toBe('Product');
     });
 
     it('should reactively enrich lines when product master data resolves after PO lines load', () => {

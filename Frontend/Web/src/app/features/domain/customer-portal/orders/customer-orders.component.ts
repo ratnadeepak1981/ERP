@@ -1,4 +1,4 @@
-import { Component, signal, computed, inject, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, signal, computed, inject, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterModule } from '@angular/router';
@@ -7,6 +7,8 @@ import { AppPageHeaderComponent } from '../../../../shared/components/page-heade
 import { AppDataTableComponent } from '../../../../shared/components/data-table/data-table.component';
 import { AuthService } from '../../../../core/auth/auth.service';
 import { TenantContextService } from '../../../../core/services/tenant-context.service';
+import { CustomerOrderService } from '../../../../core/services/customer-order.service';
+import { CustomerOrderSummaryDto } from '../../../../core/models/customer-order.models';
 import { DataTableColumn, DataTableAction } from '../../../../shared/models/data-table-config.model';
 
 export interface CustomerOrderSummary {
@@ -106,6 +108,14 @@ export interface CustomerOrderSummary {
         </div>
 
         <!-- Main Orders Data Table -->
+        @if (loading()) {
+          <div class="erp-card">Loading customer orders...</div>
+        } @else if (error(); as message) {
+          <div class="erp-card">
+            <strong>Unable to load orders</strong>
+            <p>{{ message }}</p>
+          </div>
+        } @else {
         <app-data-table
           [data]="filteredOrders()"
           [columns]="tableColumns"
@@ -124,6 +134,7 @@ export interface CustomerOrderSummary {
           [rows]="10"
           [rowsPerPageOptions]="[5, 10, 25, 50]"
         ></app-data-table>
+        }
       </div>
     </div>
   `,
@@ -248,12 +259,15 @@ export interface CustomerOrderSummary {
   `],
   changeDetection: ChangeDetectionStrategy.OnPush
 })
-export class CustomerOrdersComponent {
+export class CustomerOrdersComponent implements OnInit {
   private readonly authService = inject(AuthService);
   private readonly tenantContext = inject(TenantContextService);
+  private readonly customerOrderService = inject(CustomerOrderService);
 
   readonly searchTerm = signal<string>('');
   readonly activeStatusFilter = signal<string>('all');
+  readonly loading = signal<boolean>(false);
+  readonly error = signal<string | null>(null);
 
   readonly breadcrumbs = [
     { label: 'Customer Portal', routerLink: '/customer-portal' },
@@ -262,43 +276,72 @@ export class CustomerOrdersComponent {
   ];
 
   readonly companyAccountLabel = computed(() => {
-    const tenant = this.tenantContext.currentTenant()?.name || 'Alpha Manufacturing Ltd';
+    const tenant = this.tenantContext.currentTenant()?.name || this.tenantContext.subdomain() || 'Tenant unavailable';
     const user = this.authService.currentUser()?.username || this.authService.currentUser()?.email || 'Corporate Account';
     return `${tenant} / ${user}`;
   });
 
-  readonly orders = signal<CustomerOrderSummary[]>([
-    {
-      id: 'SO-0891',
-      orderNumber: 'SO-2026-0891',
-      orderDate: '12-Oct-2026',
-      itemsCount: 4,
-      totalAmount: '$6,420.00',
-      status: 'active',
-      statusLabel: 'In Production',
-      deliveryAddress: 'Dock 4, Industrial Zone, Colombo'
-    },
-    {
-      id: 'SO-0744',
-      orderNumber: 'SO-2026-0744',
-      orderDate: '28-Sep-2026',
-      itemsCount: 12,
-      totalAmount: '$18,900.00',
-      status: 'success',
-      statusLabel: 'Shipped',
-      deliveryAddress: 'Plant 2 Warehouse, Kandy Rd'
-    },
-    {
-      id: 'SO-0512',
-      orderNumber: 'SO-2026-0512',
-      orderDate: '14-Aug-2026',
-      itemsCount: 2,
-      totalAmount: '$1,250.00',
-      status: 'success',
-      statusLabel: 'Delivered',
-      deliveryAddress: 'Dock 4, Industrial Zone, Colombo'
+  readonly orders = signal<CustomerOrderSummary[]>([]);
+
+  ngOnInit(): void {
+    this.loadOrders();
+  }
+
+  loadOrders(): void {
+    this.loading.set(true);
+    this.error.set(null);
+    this.customerOrderService.getOrders().subscribe({
+      next: orders => {
+        this.orders.set((orders || []).map(order => this.mapOrder(order)));
+        this.loading.set(false);
+      },
+      error: err => {
+        this.orders.set([]);
+        this.loading.set(false);
+        this.error.set(err?.error?.message || err?.message || 'Failed to load customer orders.');
+      }
+    });
+  }
+
+  private mapOrder(dto: CustomerOrderSummaryDto): CustomerOrderSummary {
+    const rawStatus = (dto.status || '').toLowerCase();
+    let status: 'active' | 'warning' | 'info' | 'success' = 'info';
+    let statusLabel = dto.status || 'Active';
+    if (rawStatus === 'delivered' || rawStatus === 'fulfilled' || rawStatus === 'completed') {
+      status = 'success';
+      statusLabel = 'Delivered';
+    } else if (rawStatus === 'shipped' || rawStatus === 'dispatched') {
+      status = 'success';
+      statusLabel = 'Shipped';
+    } else if (rawStatus === 'confirmed') {
+      status = 'active';
+      statusLabel = 'In Production';
+    } else if (rawStatus === 'submitted' || rawStatus === 'draft') {
+      status = 'warning';
+      statusLabel = rawStatus === 'submitted' ? 'Submitted' : 'Draft';
+    } else if (rawStatus === 'cancelled') {
+      status = 'warning';
+      statusLabel = 'Cancelled';
     }
-  ]);
+
+    const date = dto.orderDate
+      ? new Date(dto.orderDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+      : '—';
+    const currency = dto.currency === 'USD' ? '$' : (dto.currency ? `${dto.currency} ` : '');
+    return {
+      id: dto.orderId,
+      orderNumber: dto.orderNumber,
+      orderDate: date,
+      itemsCount: dto.itemCount ?? 0,
+      totalAmount: `${currency}${Number(dto.totalAmount || 0).toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      })}`,
+      status,
+      statusLabel,
+      deliveryAddress: dto.deliveryAddressSnapshot || 'Address not provided'
+    };
+  }
 
   readonly filteredOrders = computed<CustomerOrderSummary[]>(() => {
     let list = this.orders();

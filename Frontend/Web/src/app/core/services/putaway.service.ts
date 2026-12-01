@@ -14,8 +14,6 @@ import {
   getPutawayStatusName
 } from '../models/putaway.models';
 
-const STORAGE_KEY = 'apex_erp_stores_putaways';
-
 @Injectable({
   providedIn: 'root'
 })
@@ -54,8 +52,6 @@ export class PutawayService {
 
   /**
    * Retrieves putaway records for register view from backend API.
-   * If local storage contains legacy test transactions (e.g., from prior audit),
-   * includes them seamlessly as fallbacks.
    */
   getPutaways(
     warehouseId?: string,
@@ -78,13 +74,10 @@ export class PutawayService {
           const items = Array.isArray(res?.data) ? res.data : (res?.data?.items || []);
           return items.map((raw: any) => this.mapToRecordDto(raw));
         }),
-        catchError(err => {
-          console.warn('Backend putaway list fetch failed, falling back to cached storage:', err);
-          return of(this.loadLegacyStorageRecords(warehouseId, status));
-        })
+        catchError(err => throwError(() => err))
       );
     } catch {
-      return of(this.loadLegacyStorageRecords(warehouseId, status));
+      return throwError(() => new Error('An operating company and branch must be selected.'));
     }
   }
 
@@ -100,14 +93,10 @@ export class PutawayService {
       const url = this.buildPath(companyId, branchId, `/${id}`);
       return this.http.get<ApiResponse<any>>(url).pipe(
         map(res => (res?.data ? this.mapToRecordDto(res.data) : null)),
-        catchError(() => {
-          const legacy = this.loadLegacyStorageRecords().find(r => r.putawayId === id);
-          return of(legacy || null);
-        })
+        catchError(err => throwError(() => err))
       );
     } catch {
-      const legacy = this.loadLegacyStorageRecords().find(r => r.putawayId === id);
-      return of(legacy || null);
+      return throwError(() => new Error('An operating company and branch must be selected.'));
     }
   }
 
@@ -352,21 +341,4 @@ export class PutawayService {
     };
   }
 
-  private loadLegacyStorageRecords(warehouseId?: string, status?: PutawayStatus): PutawayRecordDto[] {
-    try {
-      const tenantId = this.scopeService.selectedCompany()?.tenantId || 'default';
-      const raw = localStorage.getItem(`${STORAGE_KEY}_${tenantId}`) || localStorage.getItem(STORAGE_KEY);
-      if (!raw) return [];
-      let records: PutawayRecordDto[] = JSON.parse(raw);
-      if (warehouseId && warehouseId !== 'all') {
-        records = records.filter(r => r.warehouseId === warehouseId);
-      }
-      if (status !== undefined && status !== null) {
-        records = records.filter(r => r.status === status);
-      }
-      return records;
-    } catch {
-      return [];
-    }
-  }
 }

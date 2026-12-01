@@ -134,6 +134,12 @@ describe('IssueStockRegisterComponent', () => {
     expect(component.filteredIssues()[0].issueNumber).toBe('ISS-2026-0002');
   });
 
+  it('should display only the stock issue number in the register column', () => {
+    const issueColumn = component.columns.find(column => column.field === 'issueNumber');
+    expect(issueColumn).toBeTruthy();
+    expect(issueColumn!.format!('ISS-2026-0002', mockIssues[1])).toBe('ISS-2026-0002');
+  });
+
   it('should navigate to create page on action click', () => {
     component.navigateToCreate();
     expect(router.navigate).toHaveBeenCalledWith(['/app/inventory/issue-stock/new']);
