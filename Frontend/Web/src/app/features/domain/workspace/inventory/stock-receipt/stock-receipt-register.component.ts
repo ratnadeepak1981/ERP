@@ -138,7 +138,7 @@ export class StockReceiptRegisterComponent implements OnInit, OnDestroy {
       field: 'receiptNumber',
       header: 'RECEIPT # / REF',
       sortable: true,
-      format: (_, row) => `${row.receiptNumber}${row.sourceDocumentReference ? ' (' + row.sourceDocumentReference + ')' : ''}`
+      format: val => val
     },
     {
       field: 'receiptDate',

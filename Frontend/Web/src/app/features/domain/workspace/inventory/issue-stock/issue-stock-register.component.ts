@@ -138,7 +138,7 @@ export class IssueStockRegisterComponent implements OnInit, OnDestroy {
       field: 'issueNumber',
       header: 'ISSUE # / REF',
       sortable: true,
-      format: (_, row) => `${row.issueNumber}${row.sourceDocumentReference ? ' (' + row.sourceDocumentReference + ')' : ''}`
+      format: val => val
     },
     {
       field: 'issueDate',
