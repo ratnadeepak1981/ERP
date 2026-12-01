@@ -669,6 +669,11 @@ export class PurchaseRequisitionPageComponent implements OnInit, OnDestroy {
 
   private populateForm(req: PurchaseRequisitionDto): void {
     let rawNotes = req.notes || '';
+    rawNotes = rawNotes
+      .replace(/\[IdempotencyKey:[^\]]+\]/gi, '')
+      .replace(/\[Source:[^\]]+\]/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
     let priorityVal: RequisitionPriority = 'Medium';
     const priorityMatch = rawNotes.match(/\[Priority:\s*(Low|Medium|High|Urgent)\]/i);
     if (priorityMatch) {

@@ -30,12 +30,22 @@ public class PurchaseRequisitionService : IPurchaseRequisitionService
 
     public async Task<List<PurchaseRequisition>> GetRequisitionsAsync(Guid tenantId, Guid companyId, Guid branchId)
     {
-        return await _repository.GetByBranchAsync(tenantId, companyId, branchId);
+        var requisitions = await _repository.GetByBranchAsync(tenantId, companyId, branchId);
+        foreach (var requisition in requisitions)
+        {
+            requisition.Notes = CleanBusinessNotes(requisition.Notes);
+        }
+        return requisitions;
     }
 
     public async Task<PurchaseRequisition?> GetRequisitionAsync(Guid tenantId, Guid companyId, Guid branchId, Guid requisitionId)
     {
-        return await _repository.GetByIdAsync(tenantId, companyId, branchId, requisitionId);
+        var requisition = await _repository.GetByIdAsync(tenantId, companyId, branchId, requisitionId);
+        if (requisition != null)
+        {
+            requisition.Notes = CleanBusinessNotes(requisition.Notes);
+        }
+        return requisition;
     }
 
     public async Task<PurchaseRequisition> CreateRequisitionAsync(
@@ -67,7 +77,7 @@ public class PurchaseRequisitionService : IPurchaseRequisitionService
             requestorUserId,
             request.RequisitionDate,
             request.RequiredDate,
-            request.Notes);
+            CleanBusinessNotes(request.Notes));
 
         if (request.Items != null && request.Items.Count > 0)
         {
@@ -307,7 +317,7 @@ public class PurchaseRequisitionService : IPurchaseRequisitionService
         if (request.RequiredDate.HasValue)
             req.RequiredDate = request.RequiredDate.Value;
         if (request.Notes != null)
-            req.Notes = request.Notes?.Trim();
+            req.Notes = CleanBusinessNotes(request.Notes);
 
         await _repository.SaveChangesAsync();
         return req;
@@ -416,5 +426,19 @@ public class PurchaseRequisitionService : IPurchaseRequisitionService
             tenantId,
             "PurchaseRequisition",
             req.Id);
+    }
+
+    private static string? CleanBusinessNotes(string? notes)
+    {
+        if (string.IsNullOrWhiteSpace(notes)) return notes;
+
+        var cleaned = System.Text.RegularExpressions.Regex.Replace(
+            notes,
+            @"\[IdempotencyKey:[^\]]+\]|\[Source:[^\]]+\]",
+            string.Empty,
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"\s{2,}", " ").Trim();
+        return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned;
     }
 }

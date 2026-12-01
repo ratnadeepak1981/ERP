@@ -420,8 +420,14 @@ public class InventoryReplenishmentEngineTests : IClassFixture<TestSecurityFixtu
         Assert.NotEqual(Guid.Empty, result1.RequisitionId);
 
         int countAfterFirst = await db.PurchaseRequisitions
-            .CountAsync(pr => pr.TenantId == tenantId && pr.CompanyId == companyId && pr.Notes != null && pr.Notes.Contains(idemKey));
+            .CountAsync(pr => pr.TenantId == tenantId && pr.CompanyId == companyId && pr.Id == result1.RequisitionId);
         Assert.Equal(1, countAfterFirst);
+
+        var createdPr = await db.PurchaseRequisitions.AsNoTracking()
+            .Include(pr => pr.Items)
+            .FirstAsync(pr => pr.Id == result1.RequisitionId);
+        Assert.False(createdPr.Notes?.Contains("[IdempotencyKey:", StringComparison.OrdinalIgnoreCase) == true);
+        Assert.Contains(createdPr.Items, item => item.Remarks == "Idempotency replay test");
 
         // Act 2: Replay with identical idempotency key
         var result2 = await engine.CreateDraftPurchaseRequisitionAsync(
@@ -433,8 +439,116 @@ public class InventoryReplenishmentEngineTests : IClassFixture<TestSecurityFixtu
         Assert.Equal(result1.RequisitionNumber, result2.RequisitionNumber);
 
         int countAfterReplay = await db.PurchaseRequisitions
-            .CountAsync(pr => pr.TenantId == tenantId && pr.CompanyId == companyId && pr.Notes != null && pr.Notes.Contains(idemKey));
+            .CountAsync(pr => pr.TenantId == tenantId && pr.CompanyId == companyId && pr.Id == result1.RequisitionId);
         Assert.Equal(1, countAfterReplay); // Zero duplicate rows created
+    }
+
+    [Fact]
+    public async Task Idempotency_SameKey_DifferentBranch_CreatesIndependentDraftPr()
+    {
+        using var scope = _fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DomainDbContext>();
+        var engine = scope.ServiceProvider.GetRequiredService<IInventoryReplenishmentEngine>();
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var idemKey = $"IDEM-BRANCH-{Guid.NewGuid():N}";
+
+        var (warehouseA, _, _, product) = await SetupWarehouseAndProductAsync(
+            db, tenantId, companyId, TestConstants.BranchA1Id, TrackingMode.None);
+
+        var warehouseB = Warehouse.Create(
+            tenantId,
+            $"WH-B-{Guid.NewGuid():N}"[..12],
+            "Branch A2 Warehouse",
+            companyId: companyId,
+            branchId: TestConstants.BranchA2Id);
+        db.Warehouses.Add(warehouseB);
+        db.WarehouseLocations.Add(WarehouseLocation.Create(
+            tenantId, warehouseB.WarehouseId, null, $"LOC-B-{Guid.NewGuid():N}"[..12], "Default"));
+        await db.SaveChangesAsync();
+
+        var requestA = new CreateReplenishmentPrRequest
+        {
+            WarehouseId = warehouseA.WarehouseId,
+            IdempotencyKey = idemKey,
+            Items = new List<ReplenishmentPrLineRequest>
+            {
+                new() { ProductId = product.ProductId, RequestedQuantity = 10m, EstimatedUnitPrice = 25m }
+            }
+        };
+        var requestB = new CreateReplenishmentPrRequest
+        {
+            WarehouseId = warehouseB.WarehouseId,
+            IdempotencyKey = idemKey,
+            Items = new List<ReplenishmentPrLineRequest>
+            {
+                new() { ProductId = product.ProductId, RequestedQuantity = 10m, EstimatedUnitPrice = 25m }
+            }
+        };
+
+        var resultA = await engine.CreateDraftPurchaseRequisitionAsync(
+            tenantId, companyId, TestConstants.BranchA1Id, requestA, TestConstants.BranchUserA1Id, "test_user");
+        var resultB = await engine.CreateDraftPurchaseRequisitionAsync(
+            tenantId, companyId, TestConstants.BranchA2Id, requestB, TestConstants.BranchUserA1Id, "test_user");
+
+        Assert.False(resultA.IsReused);
+        Assert.False(resultB.IsReused);
+        Assert.NotEqual(resultA.RequisitionId, resultB.RequisitionId);
+        Assert.NotEqual(resultA.RequisitionNumber, resultB.RequisitionNumber);
+    }
+
+    [Fact]
+    public async Task Idempotency_SameKey_DifferentWarehouse_CreatesIndependentDraftPr()
+    {
+        using var scope = _fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DomainDbContext>();
+        var engine = scope.ServiceProvider.GetRequiredService<IInventoryReplenishmentEngine>();
+        var tenantId = TestConstants.TenantAlphaId;
+        var companyId = TestConstants.CompanyAId;
+        var branchId = TestConstants.BranchA1Id;
+        var idemKey = $"IDEM-WAREHOUSE-{Guid.NewGuid():N}";
+
+        var (warehouseA, _, _, product) = await SetupWarehouseAndProductAsync(
+            db, tenantId, companyId, branchId, TrackingMode.None);
+        var warehouseB = Warehouse.Create(
+            tenantId,
+            $"WH-ALT-{Guid.NewGuid():N}"[..12],
+            "Alternate Warehouse",
+            companyId: companyId,
+            branchId: branchId);
+        db.Warehouses.Add(warehouseB);
+        db.WarehouseLocations.Add(WarehouseLocation.Create(
+            tenantId, warehouseB.WarehouseId, null, $"LOC-ALT-{Guid.NewGuid():N}"[..12], "Default"));
+        await db.SaveChangesAsync();
+
+        var requestA = new CreateReplenishmentPrRequest
+        {
+            WarehouseId = warehouseA.WarehouseId,
+            IdempotencyKey = idemKey,
+            Items = new List<ReplenishmentPrLineRequest>
+            {
+                new() { ProductId = product.ProductId, RequestedQuantity = 10m, EstimatedUnitPrice = 25m }
+            }
+        };
+        var requestB = new CreateReplenishmentPrRequest
+        {
+            WarehouseId = warehouseB.WarehouseId,
+            IdempotencyKey = idemKey,
+            Items = new List<ReplenishmentPrLineRequest>
+            {
+                new() { ProductId = product.ProductId, RequestedQuantity = 10m, EstimatedUnitPrice = 25m }
+            }
+        };
+
+        var resultA = await engine.CreateDraftPurchaseRequisitionAsync(
+            tenantId, companyId, branchId, requestA, TestConstants.BranchUserA1Id, "test_user");
+        var resultB = await engine.CreateDraftPurchaseRequisitionAsync(
+            tenantId, companyId, branchId, requestB, TestConstants.BranchUserA1Id, "test_user");
+
+        Assert.False(resultA.IsReused);
+        Assert.False(resultB.IsReused);
+        Assert.NotEqual(resultA.RequisitionId, resultB.RequisitionId);
+        Assert.NotEqual(resultA.RequisitionNumber, resultB.RequisitionNumber);
     }
 
     [Fact]
@@ -502,7 +616,8 @@ public class InventoryReplenishmentEngineTests : IClassFixture<TestSecurityFixtu
             using var verifyScope = _fixture.Services.CreateScope();
             var verifyDb = verifyScope.ServiceProvider.GetRequiredService<DomainDbContext>();
             int prCount = await verifyDb.PurchaseRequisitions
-                .CountAsync(pr => pr.TenantId == tenantId && pr.CompanyId == companyId && pr.Notes != null && pr.Notes.Contains(idemKey));
+                .CountAsync(pr => pr.TenantId == tenantId && pr.CompanyId == companyId
+                               && (pr.Id == res1.RequisitionId || pr.Id == res2.RequisitionId));
             Assert.Equal(1, prCount);
         }
     }
@@ -561,7 +676,8 @@ public class InventoryReplenishmentEngineTests : IClassFixture<TestSecurityFixtu
 
         // Verify database: 2 PRs exist (1 Cancelled, 1 Draft)
         var prs = await db.PurchaseRequisitions
-            .Where(pr => pr.TenantId == tenantId && pr.CompanyId == companyId && pr.Notes != null && pr.Notes.Contains(idemKey))
+            .Where(pr => pr.TenantId == tenantId && pr.CompanyId == companyId
+                      && (pr.Id == firstResult.RequisitionId || pr.Id == secondResult.RequisitionId))
             .ToListAsync();
         Assert.Equal(2, prs.Count);
         Assert.Contains(prs, p => p.Status == PurchaseRequisitionStatus.Cancelled);

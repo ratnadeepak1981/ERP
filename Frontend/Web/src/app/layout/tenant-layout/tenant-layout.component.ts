@@ -45,8 +45,8 @@ export class TenantLayoutComponent implements OnInit {
   private readonly router = inject(Router);
 
   readonly sidebarCollapsed = signal<boolean>(false);
-  readonly currentTenantName = signal<string>('Alpha Manufacturing Ltd');
-  readonly currentCompanyBranch = signal<string>('Main Plant (Colombo)');
+  readonly currentTenantName = signal<string>('Loading tenant...');
+  readonly currentCompanyBranch = signal<string>('Loading scope...');
 
   // Track the current URL reactively
   private readonly currentUrlSignal = toSignal(

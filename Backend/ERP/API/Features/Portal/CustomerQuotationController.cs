@@ -270,7 +270,11 @@ public class CustomerQuotationController : BaseApiController
                 _customerContext.ContactId,
                 "Customer Portal User");
 
-            return CreatedResponse(quote, "Sales quotation request submitted successfully.");
+            var safeQuote = await _quotationService.GetCustomerQuotationDetailsAsync(
+                _customerContext.TenantId,
+                _customerContext.CustomerId,
+                quote.Id);
+            return CreatedResponse(safeQuote, "Sales quotation request submitted successfully.");
         }
         catch (ArgumentException ex)
         {
@@ -311,7 +315,11 @@ public class CustomerQuotationController : BaseApiController
                 orderId,
                 request?.CustomerRemarks);
 
-            return CreatedResponse(quote, "Quotation request successfully cloned from historical Sales Order.");
+            var safeQuote = await _quotationService.GetCustomerQuotationDetailsAsync(
+                _customerContext.TenantId,
+                _customerContext.CustomerId,
+                quote.Id);
+            return CreatedResponse(safeQuote, "Quotation request successfully cloned from historical Sales Order.");
         }
         catch (KeyNotFoundException ex)
         {
@@ -356,7 +364,11 @@ public class CustomerQuotationController : BaseApiController
                 quotationId,
                 request?.CustomerRemarks);
 
-            return CreatedResponse(quote, "Quotation request successfully cloned from prior Sales Quotation.");
+            var safeQuote = await _quotationService.GetCustomerQuotationDetailsAsync(
+                _customerContext.TenantId,
+                _customerContext.CustomerId,
+                quote.Id);
+            return CreatedResponse(safeQuote, "Quotation request successfully cloned from prior Sales Quotation.");
         }
         catch (KeyNotFoundException ex)
         {
@@ -405,7 +417,11 @@ public class CustomerQuotationController : BaseApiController
                 id,
                 request);
 
-            return SuccessResponse(quote, "Quotation accepted successfully. Commercial sales team has been notified to proceed with Sales Order preparation.");
+            var safeQuote = await _quotationService.GetCustomerQuotationDetailsAsync(
+                _customerContext.TenantId,
+                _customerContext.CustomerId,
+                id);
+            return SuccessResponse(safeQuote, "Quotation accepted successfully. Commercial sales team has been notified to proceed with Sales Order preparation.");
         }
         catch (KeyNotFoundException ex)
         {
@@ -446,7 +462,11 @@ public class CustomerQuotationController : BaseApiController
                 id,
                 request);
 
-            return SuccessResponse(quote, "Quotation declined successfully.");
+            var safeQuote = await _quotationService.GetCustomerQuotationDetailsAsync(
+                _customerContext.TenantId,
+                _customerContext.CustomerId,
+                id);
+            return SuccessResponse(safeQuote, "Quotation declined successfully.");
         }
         catch (KeyNotFoundException ex)
         {
