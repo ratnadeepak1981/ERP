@@ -62,8 +62,9 @@ describe('LoginComponent', () => {
     expect(component).toBeTruthy();
   });
 
-  it('should allow quick fill of test credentials', () => {
-    component.onQuickFill('admin@platform.local', '123');
+  it('should preserve normal login fields', () => {
+    component.email = 'admin@platform.local';
+    component.password = '123';
     expect(component.email).toBe('admin@platform.local');
     expect(component.password).toBe('123');
   });

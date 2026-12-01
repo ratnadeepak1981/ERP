@@ -47,12 +47,12 @@ import { InputTextModule } from 'primeng/inputtext';
       position: relative;
       display: inline-flex;
       align-items: center;
-      width: 100%;
-      max-width: 320px;
+      width: 220px;
+      max-width: 220px;
 
       .search-icon {
         position: absolute;
-        left: 10px;
+        left: 11px;
         color: var(--erp-text-muted, #64748b);
         font-size: 13px;
         pointer-events: none;
@@ -60,19 +60,30 @@ import { InputTextModule } from 'primeng/inputtext';
 
       .erp-table-search-input {
         width: 100%;
-        padding-left: 32px;
-        padding-right: 28px;
-        height: 32px;
-        font-size: 13px;
-        border-radius: var(--erp-radius-sm, 4px);
-        border: 1px solid var(--erp-border, #e2e8f0);
+        box-sizing: border-box;
+        height: 38px;
+        padding: 0 32px 0 34px;
+        font-size: 13.5px;
+        line-height: 38px;
+        border-radius: var(--erp-radius-md, 7px);
+        border: 1px solid var(--erp-border-strong, #cbd5e1);
         background: var(--erp-bg-surface, #ffffff);
         color: var(--erp-text-main, #0f172a);
-        transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+        transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out, background-color 0.15s ease-in-out;
+
+        &::placeholder {
+          color: var(--erp-text-muted, #64748b);
+          opacity: 1;
+        }
+
+        &:hover {
+          border-color: var(--erp-primary, #0f6cbd);
+          background: var(--erp-bg-surface, #ffffff);
+        }
 
         &:focus {
           border-color: var(--erp-primary, #0f6cbd);
-          box-shadow: 0 0 0 1px var(--erp-primary, #0f6cbd);
+          box-shadow: 0 0 0 2px var(--erp-primary-light, #dbeafe);
           outline: none;
         }
       }
@@ -97,6 +108,13 @@ import { InputTextModule } from 'primeng/inputtext';
 
         &:focus-visible {
           outline: 2px solid var(--erp-primary, #0f6cbd);
+        }
+      }
+
+      @media (max-width: 640px) {
+        .table-search-box {
+          width: 220px;
+          max-width: 100%;
         }
       }
     }
