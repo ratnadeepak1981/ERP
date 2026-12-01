@@ -16,6 +16,7 @@ import { PurchaseOrderService } from '../../../../core/services/purchase-order.s
 import { InventoryService } from '../../../../core/services/inventory.service';
 import { SalesOrderDto, SalesOrderStatus } from '../../../../core/models/sales-order.models';
 import { PurchaseOrderStatus } from '../../../../core/models/purchase-order.models';
+import { CustomerItem } from '../../../../core/models/scope.models';
 import { Subscription, forkJoin, of } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 
@@ -120,7 +121,12 @@ export class DashboardComponent implements OnInit, OnDestroy {
 
   readonly recentOrdersColumns: TableColumn<SalesOrderDto>[] = [
     { field: 'orderNumber', header: 'Order #', width: '130px', sortable: true },
-    { field: 'customerId', header: 'Customer', sortable: true },
+    {
+      field: 'customerName',
+      header: 'Customer',
+      sortable: true,
+      format: (_, row) => row.customerName || 'Standard Customer'
+    },
     { field: 'orderDate', header: 'Date', width: '110px' },
     { field: 'items', header: 'Items', width: '80px', align: 'center', format: (val: any) => String(val?.length ?? 0) },
     { field: 'totalAmount', header: 'Total Value', type: 'currency', align: 'right', sortable: true },
@@ -223,6 +229,9 @@ export class DashboardComponent implements OnInit, OnDestroy {
           return of([] as SalesOrderDto[]);
         })
       ),
+      customers: this.masterDataService.getCustomers().pipe(
+        catchError(() => of([] as CustomerItem[]))
+      ),
       purchases: this.purchaseOrderService.getOrders(company.id, branch.id).pipe(
         catchError(err => {
           this.error.set(err?.error?.message || err?.message || 'Failed to load scoped purchase orders.');
@@ -236,8 +245,23 @@ export class DashboardComponent implements OnInit, OnDestroy {
         })
       )
     }).subscribe({
-      next: ({ sales, purchases, inventory }) => {
-        this.salesOrders.set(sales);
+      next: ({ sales, purchases, customers, inventory }) => {
+        const customerNames = new Map<string, string>();
+        for (const customer of customers || []) {
+          if (customer?.customerId && customer.customerName) {
+            customerNames.set(customer.customerId, customer.customerName);
+          }
+        }
+
+        this.salesOrders.set(
+          (sales || []).map(order => ({
+            ...order,
+            customerName:
+              order.customerName ||
+              customerNames.get(order.customerId) ||
+              'Standard Customer'
+          }))
+        );
         this.purchaseOrders.set(purchases);
         this.inventoryValue.set(inventory?.totalInventoryValue ?? 0);
         this.lowStockCount.set(inventory?.lowStockItems ?? 0);

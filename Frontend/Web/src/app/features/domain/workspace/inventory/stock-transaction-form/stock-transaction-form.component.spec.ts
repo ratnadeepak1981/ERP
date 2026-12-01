@@ -327,6 +327,64 @@ describe('StockTransactionFormComponent', () => {
       expect(component.viewReceipt()?.receiptNumber).toBe('REC-2026-0001');
     });
 
+    it('should hide an internal source document GUID on an opening stock receipt', () => {
+      const internalGuid = '3289367a-948b-421e-8638-388bd086e8d5';
+      const receipt: StockReceiptDto = {
+        ...mockReceiptResult[0],
+        receiptNumber: 'TXN-20261201-080545772-BCBD9E47',
+        reason: StockReceiptReason.OpeningBalance,
+        reasonName: 'Opening / Initial Stock Balance',
+        sourceDocumentReference: internalGuid
+      };
+      vi.spyOn(inventoryService, 'getStockReceipt').mockReturnValue(of(receipt));
+      component.transactionType = 'receipt';
+      component.mode = 'view';
+      component.recordId = 'receipt-123';
+
+      fixture.detectChanges();
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(component.receiptSourceDocumentReference()).toBe('None (Direct Inbound)');
+      expect(compiled.textContent).toContain('None (Direct Inbound)');
+      expect(compiled.textContent).not.toContain(internalGuid);
+      expect(compiled.textContent).toContain('TXN-20261201-080545772-BCBD9E47');
+      expect(component.viewReceipt()?.sourceDocumentReference).toBe(internalGuid);
+    });
+
+    it('should display a genuine external source reference unchanged', () => {
+      const receipt: StockReceiptDto = {
+        ...mockReceiptResult[0],
+        sourceDocumentReference: 'GRN-2026-0042'
+      };
+      vi.spyOn(inventoryService, 'getStockReceipt').mockReturnValue(of(receipt));
+      component.transactionType = 'receipt';
+      component.mode = 'view';
+      component.recordId = 'receipt-123';
+
+      fixture.detectChanges();
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(component.receiptSourceDocumentReference()).toBe('GRN-2026-0042');
+      expect(compiled.textContent).toContain('GRN-2026-0042');
+    });
+
+    it('should show the direct inbound label when no source reference is supplied', () => {
+      const receipt: StockReceiptDto = {
+        ...mockReceiptResult[0],
+        sourceDocumentReference: null
+      };
+      vi.spyOn(inventoryService, 'getStockReceipt').mockReturnValue(of(receipt));
+      component.transactionType = 'receipt';
+      component.mode = 'view';
+      component.recordId = 'receipt-123';
+
+      fixture.detectChanges();
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(component.receiptSourceDocumentReference()).toBe('None (Direct Inbound)');
+      expect(compiled.textContent).toContain('None (Direct Inbound)');
+    });
+
     it('should load stock issue details in view mode', () => {
       vi.spyOn(inventoryService, 'getStockIssue').mockReturnValue(of(mockIssueResult[0]));
       component.transactionType = 'issue';
@@ -337,6 +395,62 @@ describe('StockTransactionFormComponent', () => {
 
       expect(component.viewIssue()).toBeTruthy();
       expect(component.viewIssue()?.issueNumber).toBe('ISS-2026-0001');
+    });
+
+    it('should hide an internal source document GUID on a stock issue', () => {
+      const internalGuid = '120d72e8-cdd4-4580-8338-ddf8157805d4';
+      const issue: StockIssueDto = {
+        ...mockIssueResult[0],
+        issueNumber: 'TXN-20261201-090000123-ABCD1234',
+        sourceDocumentReference: internalGuid
+      };
+      vi.spyOn(inventoryService, 'getStockIssue').mockReturnValue(of(issue));
+      component.transactionType = 'issue';
+      component.mode = 'view';
+      component.recordId = 'issue-123';
+
+      fixture.detectChanges();
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(component.issueSourceDocumentReference()).toBe('None (Direct Issue)');
+      expect(compiled.textContent).toContain('None (Direct Issue)');
+      expect(compiled.textContent).not.toContain(internalGuid);
+      expect(compiled.textContent).toContain('TXN-20261201-090000123-ABCD1234');
+      expect(component.viewIssue()?.sourceDocumentReference).toBe(internalGuid);
+    });
+
+    it('should display a genuine external source reference on a stock issue unchanged', () => {
+      const issue: StockIssueDto = {
+        ...mockIssueResult[0],
+        sourceDocumentReference: 'MAINT-2026-0014'
+      };
+      vi.spyOn(inventoryService, 'getStockIssue').mockReturnValue(of(issue));
+      component.transactionType = 'issue';
+      component.mode = 'view';
+      component.recordId = 'issue-123';
+
+      fixture.detectChanges();
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(component.issueSourceDocumentReference()).toBe('MAINT-2026-0014');
+      expect(compiled.textContent).toContain('MAINT-2026-0014');
+    });
+
+    it('should show the direct issue label when no source reference is supplied', () => {
+      const issue: StockIssueDto = {
+        ...mockIssueResult[0],
+        sourceDocumentReference: null
+      };
+      vi.spyOn(inventoryService, 'getStockIssue').mockReturnValue(of(issue));
+      component.transactionType = 'issue';
+      component.mode = 'view';
+      component.recordId = 'issue-123';
+
+      fixture.detectChanges();
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(component.issueSourceDocumentReference()).toBe('None (Direct Issue)');
+      expect(compiled.textContent).toContain('None (Direct Issue)');
     });
   });
 
@@ -986,8 +1100,8 @@ describe('StockTransactionFormComponent', () => {
       expect(row.quantity).toBe(30);
 
       // Verify line quantity validator does not report exceeds available stock
-      const col = component.detailColumns().find(c => c.field === 'quantity');
-      const validationError = col?.validator ? col.validator(row.quantity, row) : null;
+      const col = component.columns().find(c => c.field === 'quantity');
+      const validationError = col?.validators?.[0] ? col.validators[0](row.quantity, row) : null;
       expect(validationError).toBeNull();
     });
 
