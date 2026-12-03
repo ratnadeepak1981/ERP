@@ -60,8 +60,14 @@
         }
       </a>
 
-      <!-- User Identity Chip -->
-      <div class="user-chip">
+      <!-- User Identity Chip (click to sign out) -->
+      <button
+        type="button"
+        class="user-chip"
+        (click)="onSignOut()"
+        title="Sign Out of Customer Workspace"
+        aria-label="Sign Out of Customer Workspace"
+      >
         <div class="user-avatar">
           <i [class]="isOrganisation() ? 'pi pi-building' : 'pi pi-user'"></i>
         </div>
@@ -69,17 +75,7 @@
           <span class="user-email">{{ authService.currentUser()?.email || 'Customer' }}</span>
           <span class="user-role-label">{{ isOrganisation() ? 'Corporate Account' : 'Retail Buyer' }}</span>
         </div>
-      </div>
-
-      <!-- Sign Out Button -->
-      <button
-        type="button"
-        class="erp-button erp-button-secondary erp-button-sm sign-out-btn"
-        (click)="onSignOut()"
-        title="Sign Out of Customer Workspace"
-      >
-        <i class="pi pi-sign-out"></i>
-        <span>Sign Out</span>
+        <i class="pi pi-sign-out user-chip-signout" aria-hidden="true"></i>
       </button>
     </div>
   </header>
