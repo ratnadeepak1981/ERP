@@ -70,7 +70,7 @@
   position: relative; flex: 1; min-width: 240px;
 }
 .search-input-wrap i { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: #9ca3af; }
-.search-input-wrap input { padding-left: 30px; font-size: 13px; height: 36px; border: 1px solid #d1d5db; border-radius: 6px; }
+.search-input-wrap input { padding-left: 30px !important; font-size: 13px; height: 36px; border: 1px solid #d1d5db; border-radius: 6px; }
 
 /* User Cells & Badges */
 .user-cell { display: flex; align-items: center; gap: 8px; }
@@ -104,7 +104,7 @@
 .roles-list-col { display: flex; flex-direction: column; gap: 8px; }
 .role-search-box { position: relative; }
 .role-search-box i { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: #9ca3af; }
-.role-search-box input { padding-left: 28px; font-size: 12.5px; height: 34px; border-radius: 6px; }
+.role-search-box input { padding-left: 28px !important; font-size: 12.5px; height: 34px; border-radius: 6px; }
 .roles-scroll-list { display: flex; flex-direction: column; gap: 6px; max-height: 480px; overflow-y: auto; }
 .role-card-item {
   padding: 10px 12px; border: 1px solid #e5e7eb; border-radius: 6px; background: #fff; cursor: pointer;
@@ -215,7 +215,7 @@
 .count-badge.primary { background: #0f6cbd; color: #fff; }
 .box-search { position: relative; padding: 5px 6px; border-bottom: 1px solid #e5e7eb; }
 .box-search i { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-size: 11px; color: #9ca3af; }
-.box-search input { width: 100%; box-sizing: border-box; padding-left: 26px; height: 28px; font-size: 11.5px; border: 1px solid #d1d5db; border-radius: 4px; }
+.box-search input { width: 100%; box-sizing: border-box; padding-left: 26px !important; height: 28px; font-size: 11.5px; border: 1px solid #d1d5db; border-radius: 4px; }
 .box-scroll { flex: 1; overflow-y: auto; padding: 4px; display: flex; flex-direction: column; gap: 3px; }
 .empty-list-msg { padding: 20px; text-align: center; font-size: 11.5px; color: #6b7280; }
 .list-item { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 4px; cursor: pointer; font-size: 12px; }

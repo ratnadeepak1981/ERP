@@ -67,7 +67,8 @@
 
       .search-field {
         width: 100%;
-        padding-left: 32px;
+        // Global .p-inputtext padding is !important; keep the icon gutter here too.
+        padding-left: 32px !important;
       }
     }
 

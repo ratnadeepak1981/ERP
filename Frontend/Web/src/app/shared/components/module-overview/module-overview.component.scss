@@ -292,7 +292,7 @@
 
           .search-input {
             width: 100%;
-            padding-left: 32px;
+            padding-left: 32px !important;
             height: 34px;
             border-radius: var(--erp-radius-md, 6px);
             font-size: 0.875rem;

@@ -62,7 +62,8 @@ import { InputTextModule } from 'primeng/inputtext';
         width: 100%;
         box-sizing: border-box;
         height: 38px;
-        padding: 0 32px 0 34px;
+        // Global .p-inputtext padding is !important; keep the icon gutter here too.
+        padding: 0 32px 0 34px !important;
         font-size: 13.5px;
         line-height: 38px;
         border-radius: var(--erp-radius-md, 7px);
