@@ -18,7 +18,7 @@
 
   <!-- Metric KPI Grid -->
   <div class="metrics-grid">
-    @for (metric of metrics; track metric.title) {
+    @for (metric of metrics(); track metric.title) {
       <div class="metric-card erp-card">
         <div class="metric-top">
           <span class="metric-title">{{ metric.title }}</span>
@@ -46,28 +46,28 @@
           <i class="pi pi-shield"></i>
           <h3>Cryptographic Security Status</h3>
         </div>
-        <app-status-badge [status]="backendStatus() === 'Operational' ? 'active' : 'info'" [label]="backendStatus()"></app-status-badge>
+        <app-status-badge [status]="securityBadgeStatus()" [label]="securityLabel()"></app-status-badge>
       </div>
       <p class="card-desc">
-        The ApexERP platform enforces asymmetric RS256 token signing with private key isolation in SecureVault.
+        {{ securityDescription() }}
       </p>
 
       <div class="security-details-list">
         <div class="detail-row">
           <span class="row-label">Signature Algorithm</span>
-          <strong class="row-val">RS256 (RSA-SHA256)</strong>
+          <strong class="row-val">{{ tokenClaims().algorithm || 'Unavailable' }}</strong>
         </div>
         <div class="detail-row">
           <span class="row-label">Token Issuer</span>
-          <strong class="row-val">CSharpAuthServer</strong>
+          <strong class="row-val">{{ tokenClaims().issuer || 'Unavailable' }}</strong>
         </div>
         <div class="detail-row">
           <span class="row-label">Audience Scope</span>
-          <strong class="row-val">ERP</strong>
+          <strong class="row-val">{{ tokenClaims().audience || 'Unavailable' }}</strong>
         </div>
         <div class="detail-row">
           <span class="row-label">Current Role Context</span>
-          <strong class="row-val role-highlight">{{ authService.roles().join(', ') || 'Platform Admin' }}</strong>
+          <strong class="row-val role-highlight">{{ roleContext() }}</strong>
         </div>
       </div>
 
