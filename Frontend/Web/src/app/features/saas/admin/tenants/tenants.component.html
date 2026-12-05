@@ -4,10 +4,10 @@
     subtitle="Authoritative database-backed directory of provisioned manufacturing organizations, storage strategies, commercial plans, and administrative boundaries."
   >
     <div actions class="header-actions">
-      <button type="button" class="erp-btn erp-btn-outline erp-btn-sm" (click)="loadTenants()" [disabled]="loading()">
+      <button type="button" class="erp-button erp-button-outlined erp-button-sm" (click)="loadTenants()" [disabled]="loading()">
         <i class="pi pi-refresh" [class.pi-spin]="loading()"></i> Refresh
       </button>
-      <a routerLink="/platform-admin/tenants/provisioning" class="erp-btn erp-btn-primary erp-btn-sm">
+      <a routerLink="/platform-admin/tenants/provisioning" class="erp-button erp-button-primary erp-button-sm">
         <i class="pi pi-cog"></i> Tenant Provisioning
       </a>
     </div>
@@ -157,7 +157,7 @@
       <div class="filter-actions">
         <button
           type="button"
-          class="erp-btn erp-btn-outline erp-btn-sm"
+          class="erp-button erp-button-outlined erp-button-sm"
           (click)="clearFilters()"
           title="Reset all search queries and dropdown filters"
         >
@@ -184,7 +184,7 @@
       <div class="error-banner">
         <i class="pi pi-exclamation-triangle"></i>
         <span>{{ errorMessage() }}</span>
-        <button type="button" class="erp-btn erp-btn-sm erp-btn-outline" (click)="loadTenants()">Retry</button>
+        <button type="button" class="erp-button erp-button-sm erp-button-outlined" (click)="loadTenants()">Retry</button>
       </div>
     }
 
@@ -463,11 +463,11 @@
     <ng-template pTemplate="footer">
       <div class="dialog-footer-actions">
         @if (selectedTenant(); as t) {
-          <button type="button" class="erp-btn erp-btn-primary erp-btn-sm" (click)="closeDetailsModal(); viewTenantUsers(t)">
+          <button type="button" class="erp-button erp-button-primary erp-button-sm" (click)="closeDetailsModal(); viewTenantUsers(t)">
             <i class="pi pi-users"></i> View All {{ t.totalUserCount }} Users
           </button>
         }
-        <button type="button" class="erp-btn erp-btn-outline erp-btn-sm" (click)="closeDetailsModal()">
+        <button type="button" class="erp-button erp-button-outlined erp-button-sm" (click)="closeDetailsModal()">
           Close
         </button>
       </div>
@@ -573,7 +573,7 @@
 
     <ng-template pTemplate="footer">
       <div class="dialog-footer-actions">
-        <button type="button" class="erp-btn erp-btn-outline erp-btn-sm" (click)="closeUsersModal()">
+        <button type="button" class="erp-button erp-button-outlined erp-button-sm" (click)="closeUsersModal()">
           Close
         </button>
       </div>
