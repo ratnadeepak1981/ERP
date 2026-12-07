@@ -130,8 +130,8 @@ describe('HomeComponent', () => {
       expect(hero?.querySelector('.hero-title')?.textContent).toContain('Nova Manufacturing');
       expect(hero?.querySelector('.hero-badge')?.textContent).toContain('Discrete & Process Manufacturing');
       expect(hero?.querySelector('.card-caption')?.textContent).toContain('Nova Manufacturing Operations Hub');
-      expect(hero?.textContent).toContain('Enterprise Capacity');
-      expect(hero?.textContent).toContain('Active Live');
+      expect(hero?.textContent).toContain('Portal Environment');
+      expect(hero?.textContent).toContain('ApexERP Cloud');
     });
 
     it('should render Section 2: About Us with story and milestone cards', () => {
@@ -142,7 +142,7 @@ describe('HomeComponent', () => {
       expect(about).not.toBeNull();
       expect(about?.textContent).toContain('Who We Are');
       expect(about?.textContent).toContain('Single Company');
-      expect(about?.textContent).toContain('Quality & Traceability');
+      expect(about?.textContent).toContain('Industry Sector');
     });
 
     it('should render Section 3: Product Categories & Featured Products with Storefront link', () => {
@@ -155,15 +155,14 @@ describe('HomeComponent', () => {
       expect(productsSection?.textContent).toContain('View Entire Product Catalogue');
     });
 
-    it('should render Section 4: Business Services grid', () => {
+    it('should render Section 4: Business Services empty state', () => {
       fixture.detectChanges();
       const compiled = fixture.nativeElement as HTMLElement;
 
       const servicesSection = compiled.querySelector('#services');
       expect(servicesSection).not.toBeNull();
       expect(servicesSection?.textContent).toContain('Comprehensive Business Capabilities');
-      expect(servicesSection?.textContent).toContain('Custom Fabrication');
-      expect(servicesSection?.textContent).toContain('Quality Assurance');
+      expect(servicesSection?.textContent).toContain('Service Information Not Configured');
     });
 
     it('should render Section 5: Supplier Registration & Onboarding with RFQ link', () => {
@@ -180,7 +179,7 @@ describe('HomeComponent', () => {
       expect(rfqLink?.textContent).toContain('Submit Active RFQ Quotation');
     });
 
-    it('should render Section 6: Corporate Contact Information with operating hours', () => {
+    it('should render Section 6: Corporate Contact Information with neutral placeholders', () => {
       fixture.detectChanges();
       const compiled = fixture.nativeElement as HTMLElement;
 
@@ -189,7 +188,7 @@ describe('HomeComponent', () => {
       expect(contactSection?.textContent).toContain('Corporate Contact & Operating Hours');
       expect(contactSection?.textContent).toContain('Registered Head Office');
       expect(contactSection?.textContent).toContain('Inquiries & Sales Desk');
-      expect(contactSection?.textContent).toContain('Monday – Friday: 08:00 – 17:30');
+      expect(contactSection?.textContent).toContain('Operating hours not configured');
     });
   });
 });
