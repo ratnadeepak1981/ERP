@@ -16,12 +16,6 @@ export interface PlatformCapability {
   description: string;
 }
 
-export interface BusinessServiceItem {
-  icon: string;
-  title: string;
-  description: string;
-}
-
 export interface MilestoneMetric {
   value: string;
   label: string;
@@ -66,8 +60,7 @@ export class HomeComponent implements OnInit {
 
   readonly tenantDescription = computed(() => {
     const name = this.tenantName();
-    const industry = this.tenantIndustry();
-    return `Welcome to the dedicated commercial portal for ${name}. Providing certified ${industry.toLowerCase()} solutions, verified quality assurance, and end-to-end supply chain fulfillment.`;
+    return `Welcome to the commercial portal for ${name}. Browse the published product catalogue or contact the organization for commercial enquiries.`;
   });
 
   readonly milestones = computed<MilestoneMetric[]>(() => {
@@ -79,8 +72,9 @@ export class HomeComponent implements OnInit {
     if (tenant?.industryType) {
       list.push({ value: tenant.industryType, label: 'Industry Sector' });
     }
-    list.push({ value: '100% Certified', label: 'Quality & Traceability' });
-    list.push({ value: 'Direct B2B', label: 'Commercial Fulfillment' });
+    if (list.length === 0) {
+      list.push({ value: 'Not configured', label: 'Organization Profile' });
+    }
     return list;
   });
 
@@ -106,11 +100,8 @@ export class HomeComponent implements OnInit {
       }));
     }
 
-    return this.getDefaultCategoriesForIndustry(this.tenantIndustry());
-  });
-
-  readonly businessServices = computed<BusinessServiceItem[]>(() => {
-    return this.getServicesForIndustry(this.tenantIndustry());
+    // No published catalogue data: do not invent tenant product categories.
+    return [];
   });
 
   readonly capabilities: PlatformCapability[] = [
@@ -197,53 +188,5 @@ export class HomeComponent implements OnInit {
     if (lower.includes('chemical') || lower.includes('fluid') || lower.includes('oil')) return 'pi pi-filter';
     if (lower.includes('packag') || lower.includes('box')) return 'pi pi-inbox';
     return 'pi pi-tag';
-  }
-
-  private getDefaultCategoriesForIndustry(industry: string): ProductCategorySummary[] {
-    const lower = industry.toLowerCase();
-    if (lower.includes('manufactur')) {
-      return [
-        { id: 'cat-1', name: 'Precision CNC Components', description: 'Certified machined parts', icon: 'pi pi-cog' },
-        { id: 'cat-2', name: 'Hydraulic & Flow Systems', description: 'Valves, manifolds & regulators', icon: 'pi pi-wrench' },
-        { id: 'cat-3', name: 'Industrial Hardware & Fasteners', description: 'High-tensile fasteners', icon: 'pi pi-box' },
-        { id: 'cat-4', name: 'Electrical & Control Assemblies', description: 'Sensors and control units', icon: 'pi pi-sliders-h' }
-      ];
-    }
-    if (lower.includes('retail') || lower.includes('supermarket')) {
-      return [
-        { id: 'cat-1', name: 'Packaged Goods & Groceries', description: 'Fast-moving consumer products', icon: 'pi pi-shopping-bag' },
-        { id: 'cat-2', name: 'Fresh & Chilled Produce', description: 'Cold-chain tracked supply', icon: 'pi pi-apple' },
-        { id: 'cat-3', name: 'Household & General Merchandise', description: 'Essential consumer goods', icon: 'pi pi-home' },
-        { id: 'cat-4', name: 'Personal Care & Wellness', description: 'Health and hygiene lines', icon: 'pi pi-heart' }
-      ];
-    }
-    return [
-      { id: 'cat-1', name: 'Commercial Raw Materials', description: 'Production-grade feedstocks', icon: 'pi pi-box' },
-      { id: 'cat-2', name: 'Manufactured Assemblies', description: 'Integrated sub-systems', icon: 'pi pi-cog' },
-      { id: 'cat-3', name: 'Distribution Supplies', description: 'Bulk wholesale units', icon: 'pi pi-truck' },
-      { id: 'cat-4', name: 'Specialized Hardware', description: 'Certified components', icon: 'pi pi-tag' }
-    ];
-  }
-
-  private getServicesForIndustry(industry: string): BusinessServiceItem[] {
-    const lower = industry.toLowerCase();
-    if (lower.includes('manufactur')) {
-      return [
-        { icon: 'pi pi-sliders-v', title: 'Custom Fabrication', description: 'Build-to-print discrete component manufacturing with high precision CNC tolerances.' },
-        { icon: 'pi pi-truck', title: 'Logistics & Warehousing', description: 'Multi-warehouse stock holding, scheduled JIT delivery and regional distribution.' },
-        { icon: 'pi pi-verified', title: 'Quality Assurance & Mill Certs', description: 'Batch traceability, material test reports (MTR) and certified lot documentation.' },
-        { icon: 'pi pi-credit-card', title: 'Commercial Trade Accounts', description: '30-day corporate trade terms and on-account purchasing for authorized partners.' },
-        { icon: 'pi pi-sync', title: 'Contract Volume Pricing', description: 'Customer-specific sales price cards, tiered volume rates and dedicated agreements.' },
-        { icon: 'pi pi-shield', title: 'Dedicated Engineering Support', description: 'In-house technical consultation, application engineering and order management.' }
-      ];
-    }
-    return [
-      { icon: 'pi pi-box', title: 'Wholesale & Bulk Supply', description: 'High-volume commercial replenishment with flexible minimum order quantities.' },
-      { icon: 'pi pi-truck', title: 'Multi-Warehouse Logistics', description: 'Reliable stock visibility, dispatched from regional distribution centers.' },
-      { icon: 'pi pi-verified', title: 'Quality & Lot Traceability', description: 'System-enforced batch and serial management across all storage locations.' },
-      { icon: 'pi pi-credit-card', title: 'Flexible Trade Credit', description: 'Approved credit limits, commercial invoicing and consolidated billing.' },
-      { icon: 'pi pi-sync', title: 'Assigned Price Agreements', description: 'Negotiated contract pricing maintained directly through your customer account.' },
-      { icon: 'pi pi-users', title: 'Dedicated Account Management', description: 'Priority customer service desk and procurement coordination.' }
-    ];
   }
 }
