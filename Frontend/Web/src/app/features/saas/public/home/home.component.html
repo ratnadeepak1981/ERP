@@ -11,7 +11,7 @@
               The organization subdomain <code>{{ tenantContext.subdomain() }}</code> does not exist on this ApexERP platform.
             </p>
             <div class="hero-cta-group">
-              <a href="http://localhost:4200" pButton label="Go to ApexERP Platform Home" icon="pi pi-home" class="p-button-primary"></a>
+              <a routerLink="/" pButton label="Go to ApexERP Platform Home" icon="pi pi-home" class="p-button-primary"></a>
             </div>
           </div>
         </div>
@@ -23,7 +23,7 @@
           <div class="hero-content">
             <span class="hero-badge">
               <i class="pi pi-building" aria-hidden="true"></i>
-              {{ tenantIndustry() }} • Verified Enterprise
+              {{ tenantIndustry() }} • Enterprise Portal
             </span>
             <h1 class="hero-title">{{ tenantName() }} <span class="highlight-blue">Commercial Operations</span></h1>
             <p class="hero-subtitle">
@@ -51,24 +51,24 @@
               </div>
               <div class="visual-card-body">
                 <div class="mock-stat">
-                  <span class="stat-label">Enterprise Capacity</span>
-                  <strong class="stat-val">Active Live</strong>
-                  <span class="stat-trend positive"><i class="pi pi-check-circle" aria-hidden="true"></i> Dedicated Tenant Partition</span>
+                  <span class="stat-label">Portal Environment</span>
+                  <strong class="stat-val">ApexERP Cloud</strong>
+                  <span class="stat-trend positive"><i class="pi pi-check-circle" aria-hidden="true"></i> Tenant-scoped workspace</span>
                 </div>
                 <div class="mock-stat">
                   <span class="stat-label">Business Sector</span>
                   <strong class="stat-val">{{ tenantIndustry() }}</strong>
-                  <span class="stat-trend neutral"><i class="pi pi-tag" aria-hidden="true"></i> Industry Specialized</span>
+                  <span class="stat-trend neutral"><i class="pi pi-tag" aria-hidden="true"></i> Configured industry profile</span>
                 </div>
                 <div class="mock-stat">
                   <span class="stat-label">Organization Structure</span>
                   <strong class="stat-val">{{ tenantStructure() }}</strong>
-                  <span class="stat-trend positive"><i class="pi pi-sitemap" aria-hidden="true"></i> Verified Company Scope</span>
+                  <span class="stat-trend positive"><i class="pi pi-sitemap" aria-hidden="true"></i> Configured organization profile</span>
                 </div>
                 <div class="mock-stat">
                   <span class="stat-label">Commercial Channels</span>
-                  <strong class="stat-val">Direct B2B &amp; Storefront</strong>
-                  <span class="stat-trend neutral"><i class="pi pi-shield" aria-hidden="true"></i> Batch Traceable Operations</span>
+                  <strong class="stat-val">{{ eCommerceEnabled() ? 'B2B & Online Storefront' : 'B2B Commercial Channel' }}</strong>
+                  <span class="stat-trend neutral"><i class="pi pi-shield" aria-hidden="true"></i> Configured commerce access</span>
                 </div>
               </div>
             </div>
@@ -81,20 +81,20 @@
         <div class="section-header text-center">
           <span class="section-tag">About the Organization</span>
           <h2>Who We Are: Operational &amp; Supply Chain Excellence</h2>
-          <p>Delivering high-integrity commercial capabilities, reliable supply chains, and certified quality.</p>
+          <p>Delivering reliable commercial operations and dependable supply chain coordination.</p>
         </div>
         <div class="about-grid">
           <div class="about-story erp-card">
             <h3>Dedicated Enterprise Operations</h3>
             <p>
               At <strong>{{ tenantName() }}</strong>, we manage specialized operations within the {{ tenantIndustry().toLowerCase() }} sector.
-              Our organization operates integrated manufacturing, multi-warehouse stock holding, and commercial fulfillment
-              designed to deliver precision execution, consistent material traceability, and dependable delivery schedules.
+              Our organization coordinates procurement, inventory management, and commercial fulfillment
+              through ApexERP, supporting consistent material traceability and dependable delivery schedules.
             </p>
             <p>
               By leveraging ApexERP's unified digital platform, our workflows connect inventory valuation, quality control,
               and sales order fulfillment with end-to-end transparency. We work closely with commercial partners, corporate buyers,
-              and certified suppliers to uphold the highest standards of operational efficiency.
+              and suppliers to uphold high standards of operational efficiency.
             </p>
           </div>
           <div class="milestone-grid">
@@ -112,24 +112,34 @@
       <section id="products" class="products-section erp-container">
         <div class="section-header text-center">
           <span class="section-tag">Product Catalogues</span>
-          <h2>Product Categories &amp; Certified Inventory</h2>
-          <p>Explore commercial components, raw materials, and assemblies manufactured and supplied to strict standards.</p>
+          <h2>Product Categories &amp; Published Inventory</h2>
+          <p>Explore the product categories and items published by this organization.</p>
         </div>
 
         <!-- Category Discovery Cards Grid -->
-        <div class="capabilities-grid">
-          @for (cat of categories(); track cat.id) {
-            <div class="capability-card erp-card">
-              <div class="card-top-row">
-                <div class="capability-icon-wrap" aria-hidden="true">
-                  <i [class]="cat.icon || 'pi pi-box'"></i>
+        @if (categories().length > 0) {
+          <div class="capabilities-grid">
+            @for (cat of categories(); track cat.id) {
+              <div class="capability-card erp-card">
+                <div class="card-top-row">
+                  <div class="capability-icon-wrap" aria-hidden="true">
+                    <i [class]="cat.icon || 'pi pi-box'"></i>
+                  </div>
                 </div>
+                <h3>{{ cat.name }}</h3>
+                <p>{{ cat.description }}</p>
               </div>
-              <h3>{{ cat.name }}</h3>
-              <p>{{ cat.description }}</p>
-            </div>
-          }
-        </div>
+            }
+          </div>
+        } @else {
+          <app-empty-state
+            icon="pi pi-tags"
+            title="Product Categories Not Published"
+            description="This organization has not published product categories yet. Browse the full catalogue or contact the organization for details."
+            actionLabel="Contact Sales Desk"
+            (action)="scrollToSection('contact')"
+          ></app-empty-state>
+        }
 
         <!-- Featured Products Sub-Section -->
         <div class="featured-products-header text-center">
@@ -151,7 +161,7 @@
                 <div class="prod-body">
                   <span class="prod-sku">{{ prod.productCode }}</span>
                   <h4 class="prod-title">{{ prod.productName }}</h4>
-                  <p class="prod-desc">{{ prod.onlineDescription || 'Certified commercial grade product with complete batch tracking.' }}</p>
+                  <p class="prod-desc">{{ prod.onlineDescription || 'Product published by this organization.' }}</p>
                 </div>
                 <div class="prod-footer">
                   <div class="prod-price">
@@ -190,19 +200,13 @@
           <p>Supporting corporate and retail partners with full-lifecycle procurement, production, and supply services.</p>
         </div>
 
-        <div class="capabilities-grid">
-          @for (svc of businessServices(); track svc.title) {
-            <div class="capability-card erp-card">
-              <div class="card-top-row">
-                <div class="capability-icon-wrap" aria-hidden="true">
-                  <i [class]="svc.icon"></i>
-                </div>
-              </div>
-              <h3>{{ svc.title }}</h3>
-              <p>{{ svc.description }}</p>
-            </div>
-          }
-        </div>
+        <app-empty-state
+          icon="pi pi-briefcase"
+          title="Service Information Not Configured"
+          description="This organization has not published service details. Contact the organization for information about available services and commercial terms."
+          actionLabel="Contact Sales Desk"
+          (action)="scrollToSection('contact')"
+        ></app-empty-state>
       </section>
 
       <!-- ================= SECTION 5: SUPPLIER REGISTRATION & ONBOARDING PORTAL ================= -->
@@ -212,7 +216,7 @@
             <span class="section-tag"><i class="pi pi-handshake"></i> Vendor Network</span>
             <h2>Partner with {{ tenantName() }} — Supplier &amp; Vendor Network</h2>
             <p class="growth-desc">
-              We actively collaborate with certified raw material producers, specialized processing partners, and logistics carriers.
+              We collaborate with raw material producers, specialized processing partners, and logistics carriers.
               Join our authorized vendor ecosystem or submit quotations directly against active Requests for Quotation (RFQs).
             </p>
             <div class="supplier-cta-group">
@@ -232,7 +236,7 @@
         <div class="section-header text-center">
           <span class="section-tag">Contact Us</span>
           <h2>Corporate Contact &amp; Operating Hours</h2>
-          <p>Reach our administrative offices, commercial sales desk, or dispatch facility.</p>
+          <p>Contact details are shown below when configured by the organization.</p>
         </div>
 
         <div class="contact-grid">
@@ -242,10 +246,10 @@
             </div>
             <h3>Registered Head Office</h3>
             <p class="contact-detail">
-              <strong>{{ tenantName() }} Corporate Headquarters</strong><br>
-              Enterprise Business Park, Dock 4<br>
+              <strong>{{ tenantName() }}</strong><br>
               Subdomain: <code>{{ tenantSubdomain() }}</code><br>
-              ApexERP Enterprise Cloud
+              ApexERP Enterprise Cloud<br>
+              <span>Registered address not configured.</span>
             </p>
           </div>
 
@@ -255,10 +259,8 @@
             </div>
             <h3>Inquiries &amp; Sales Desk</h3>
             <p class="contact-detail">
-              <strong>Corporate Inquiries:</strong><br>
-              inquiries&#64;{{ tenantSubdomain() || 'tenant' }}.apexerp.com<br><br>
-              <strong>Commercial Sales Desk:</strong><br>
-              sales&#64;{{ tenantSubdomain() || 'tenant' }}.apexerp.com
+              <strong>Contact information not configured.</strong><br>
+              Please use the organization's published channels once available.
             </p>
           </div>
 
@@ -268,11 +270,8 @@
             </div>
             <h3>Operating &amp; Receiving Hours</h3>
             <p class="contact-detail">
-              <strong>Business Operations:</strong><br>
-              Monday – Friday: 08:00 – 17:30<br><br>
-              <strong>Warehouse Receiving:</strong><br>
-              Monday – Friday: 07:00 – 16:00<br>
-              Weekend: Emergency Dispatch On-Call
+              <strong>Operating hours not configured.</strong><br>
+              Contact the organization directly for current receiving times.
             </p>
           </div>
         </div>
@@ -314,18 +313,18 @@
               <div class="visual-card-body">
                 <div class="mock-stat">
                   <span class="stat-label">Multi-Warehouse Stock</span>
-                  <strong class="stat-val">$1,280,450.00</strong>
-                  <span class="stat-trend positive"><i class="pi pi-arrow-up" aria-hidden="true"></i> Valuation &amp; stock movement live</span>
+                  <strong class="stat-val">Unified Inventory</strong>
+                  <span class="stat-trend positive"><i class="pi pi-arrow-up" aria-hidden="true"></i> Valuation &amp; stock movement visibility</span>
                 </div>
                 <div class="mock-stat">
                   <span class="stat-label">Sales &amp; Order Fulfillment</span>
-                  <strong class="stat-val">142 In-Progress</strong>
+                  <strong class="stat-val">Order-to-Dispatch</strong>
                   <span class="stat-trend neutral"><i class="pi pi-clock" aria-hidden="true"></i> Dispatch &amp; delivery tracking</span>
                 </div>
                 <div class="mock-stat">
                   <span class="stat-label">AI Business Intelligence</span>
-                  <strong class="stat-val">Demand Optimized</strong>
-                  <span class="stat-trend positive"><i class="pi pi-check-circle" aria-hidden="true"></i> Purchasing &amp; inventory insight active</span>
+                  <strong class="stat-val">Business Insights</strong>
+                  <span class="stat-trend positive"><i class="pi pi-check-circle" aria-hidden="true"></i> Purchasing &amp; inventory analytics</span>
                 </div>
               </div>
             </div>
